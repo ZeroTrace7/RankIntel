@@ -41,6 +41,7 @@ from rankintel.models.schema import (
     DetectedEntity,
     EntityType,
     EntitySource,
+    EntitySignalType,
     PageTopicIntelligence,
     PageQueryEvidence,
     SearchSignalEvidence,
@@ -841,18 +842,63 @@ class ClaimGroundingEngine:
 
         # Observable Visible Values from DOM / on_page
         visible_name: Optional[str] = None
+        visible_name_is_explicit_brand = False
         visible_phone: Optional[str] = None
         visible_email: Optional[str] = None
+        visible_addresses: List[str] = []
         visible_address: Optional[str] = None
         visible_url: Optional[str] = on_page.canonical_url if (on_page and on_page.canonical_url) else url
 
-        # Look for visible name in H1 or copyright
-        if on_page and on_page.h1_text:
-            visible_name = on_page.h1_text[0].strip()
-        elif soup:
-            h1 = soup.find("h1")
-            if h1:
-                visible_name = " ".join(h1.get_text().split())
+        # Look for explicit visible organization / brand signals first:
+        # 1. og:site_name, 2. Copyright notice, 3. EntityEngine brand/copyright entities
+        from rankintel.engines.entity_engine import (
+            COPYRIGHT_REGEX,
+            extract_address_segments,
+        )
+
+        brand_candidates: List[str] = []
+        if entity_ev and entity_ev.detected_entities:
+            for ent in entity_ev.detected_entities:
+                if ent.source in (EntitySource.META_TAG, EntitySource.VISIBLE_HTML) and ent.signal_type in (
+                    EntitySignalType.BRAND_OR_SITE_NAME_SIGNAL,
+                    EntitySignalType.COPYRIGHT_SIGNAL,
+                ):
+                    if ent.name and ent.name.strip():
+                        brand_candidates.append(ent.name.strip())
+
+        if soup:
+            og_site = soup.find("meta", property="og:site_name")
+            if og_site and og_site.get("content") and og_site["content"].strip():
+                brand_candidates.append(og_site["content"].strip())
+            ftr = soup.find("footer") or soup.find(class_=re.compile(r"footer", re.I))
+            if ftr:
+                c_match = COPYRIGHT_REGEX.search(ftr.get_text(separator=" ", strip=True))
+                if c_match:
+                    raw_c = re.sub(r"\b(all rights reserved|rights reserved)\b.*", "", c_match.group(1).strip(), flags=re.I).strip(" ,.-|—")
+                    if raw_c and len(raw_c) >= 2:
+                        brand_candidates.append(raw_c)
+
+        if brand_candidates:
+            visible_name_is_explicit_brand = True
+            # Prefer a brand candidate aligning with structured_name if multiple brand surfaces appear,
+            # otherwise retain first explicit visible brand declaration so genuine discrepancies are caught.
+            norm_struct = normalize_entity_name(structured_name) if structured_name else ""
+            matched_brand = next(
+                (bc for bc in brand_candidates if norm_struct and (norm_struct in normalize_entity_name(bc) or normalize_entity_name(bc) in norm_struct)),
+                None,
+            )
+            visible_name = matched_brand or brand_candidates[0]
+        else:
+            # Fallback to <h1> only if no explicit brand surfaces exist and <h1> is entity-like
+            h1_val: Optional[str] = None
+            if on_page and on_page.h1_text:
+                h1_val = on_page.h1_text[0].strip()
+            elif soup:
+                h1 = soup.find("h1")
+                if h1:
+                    h1_val = " ".join(h1.get_text().split())
+            if h1_val:
+                visible_name = h1_val
 
         # Extract visible contact values from footer/address or body
         if soup:
@@ -862,7 +908,6 @@ class ClaimGroundingEngine:
             # Find phone
             phone_matches = PHONE_REGEX.findall(container_text)
             if phone_matches:
-                # Clean and select first plausible phone
                 for ph in phone_matches:
                     clean_ph = normalize_phone_number(ph)
                     if len(clean_ph) >= 7:
@@ -874,20 +919,64 @@ class ClaimGroundingEngine:
             if email_matches:
                 visible_email = email_matches[0].strip()
 
-            # Find address
-            addr_tag = soup.find("address")
-            if addr_tag:
-                visible_address = " ".join(addr_tag.get_text().split())
+            # Find separated physical addresses
+            for addr_tag in soup.find_all("address"):
+                for _, seg_addr in extract_address_segments(addr_tag):
+                    if seg_addr:
+                        visible_addresses.append(seg_addr)
+            if visible_addresses:
+                if structured_address:
+                    def _addr_norm(s: str) -> Set[str]:
+                        return {t for t in re.findall(r"[a-z0-9]{2,}", s.lower())}
+                    s_tokens = _addr_norm(structured_address)
+                    best_addr = max(
+                        visible_addresses,
+                        key=lambda va: len(s_tokens & _addr_norm(va)),
+                    )
+                    visible_address = best_addr
+                else:
+                    visible_address = visible_addresses[0]
 
         # --- Comparison 1: Organization Name ---
-        comparisons.append(cls._evaluate_field_agreement(
-            field_name="organization_name",
-            context_label="primary_identity",
-            url=url,
-            structured_val=structured_name,
-            visible_val=visible_name,
-            normalizer=normalize_entity_name,
-        ))
+        if structured_name and visible_name and not visible_name_is_explicit_brand:
+            # Never treat a descriptive page/service/topic <h1> as a conflicting Organization.name
+            ns = normalize_entity_name(structured_name)
+            nv = normalize_entity_name(visible_name)
+            service_headline_markers = re.compile(
+                r"\b(services?|testing|calibration|inspection|consultancy|certification|guide|checklist|requirements?|overview|how\s+to|coordination|policy|posture|evidence|about|contact|scope)\b",
+                re.I,
+            )
+            is_h1_identity_match = bool(ns and nv and (ns == nv or ns in nv or nv in ns))
+            if not is_h1_identity_match and (service_headline_markers.search(visible_name) or len(nv.split()) >= 4):
+                comparisons.append(StructuredVisibleAgreement(
+                    field_name="organization_name",
+                    context_label="primary_identity",
+                    url=url,
+                    structured_value=bound_snippet(structured_name, 150),
+                    visible_value=None,
+                    status=StructuredVisibleAgreementStatus.MISSING_VISIBLE,
+                    bounded_snippet=f"organization_name: JSON-LD='{bound_snippet(structured_name, 60)}' (visible <h1> is service/topic headline)",
+                    source_location="jsonld_and_dom",
+                    notes=["Page <h1> describes a service or topic headline rather than declaring a conflicting organization identity."],
+                ))
+            else:
+                comparisons.append(cls._evaluate_field_agreement(
+                    field_name="organization_name",
+                    context_label="primary_identity",
+                    url=url,
+                    structured_val=structured_name,
+                    visible_val=visible_name,
+                    normalizer=normalize_entity_name,
+                ))
+        else:
+            comparisons.append(cls._evaluate_field_agreement(
+                field_name="organization_name",
+                context_label="primary_identity",
+                url=url,
+                structured_val=structured_name,
+                visible_val=visible_name,
+                normalizer=normalize_entity_name,
+            ))
 
         # --- Comparison 2: Primary Telephone ---
         comparisons.append(cls._evaluate_field_agreement(
@@ -910,14 +999,39 @@ class ClaimGroundingEngine:
         ))
 
         # --- Comparison 4: Primary Address ---
-        comparisons.append(cls._evaluate_field_agreement(
-            field_name="address",
-            context_label="primary_location",
-            url=url,
-            structured_val=structured_address,
-            visible_val=visible_address,
-            normalizer=lambda s: re.sub(r"[^\w\s]", "", s.lower()).strip() if s else "",
-        ))
+        def _addr_overlap_or_match() -> StructuredVisibleAgreement:
+            if not structured_address or not visible_address:
+                return cls._evaluate_field_agreement(
+                    field_name="address",
+                    context_label="primary_location",
+                    url=url,
+                    structured_val=structured_address,
+                    visible_val=visible_address,
+                    normalizer=lambda s: re.sub(r"[^\w\s]", "", s.lower()).strip() if s else "",
+                )
+            base_res = cls._evaluate_field_agreement(
+                field_name="address",
+                context_label="primary_location",
+                url=url,
+                structured_val=structured_address,
+                visible_val=visible_address,
+                normalizer=lambda s: re.sub(r"[^\w\s]", "", s.lower()).strip() if s else "",
+            )
+            if base_res.status == StructuredVisibleAgreementStatus.DISAGREEMENT:
+                stop_addr = {"in", "india", "road", "rd", "street", "st", "floor", "plot", "no", "near"}
+                s_toks = {t for t in re.findall(r"[a-z0-9]{2,}", structured_address.lower()) if t not in stop_addr}
+                v_toks = {t for t in re.findall(r"[a-z0-9]{2,}", visible_address.lower()) if t not in stop_addr}
+                shared = s_toks & v_toks
+                denom = min(len(s_toks), len(v_toks)) or 1
+                # Require strong token overlap (e.g., matching postal code + street/locality tokens)
+                if len(shared) >= 4 and (len(shared) / denom) >= 0.6:
+                    base_res.status = StructuredVisibleAgreementStatus.PARTIAL_AGREEMENT
+                    base_res.notes = [
+                        f"Partial agreement: JSON-LD and visible address share core location tokens ({', '.join(sorted(shared)[:6])})."
+                    ]
+            return base_res
+
+        comparisons.append(_addr_overlap_or_match())
 
         # --- Comparison 5: Primary URL ---
         comparisons.append(cls._evaluate_field_agreement(

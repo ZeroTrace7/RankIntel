@@ -328,6 +328,25 @@ class UrlHygieneDetector:
         return f"Potential representation divergence ({anomaly_type.value}). Maintain consistent URL structure pointing exclusively to {primary_url}."
 
     @classmethod
+    def _is_internal_url(cls, url: str, internal_root_hosts: Set[str]) -> bool:
+        """
+        Determine whether a URL belongs to the crawled internal site boundary
+        (matching www/non-www equivalence, subdomains of crawled roots, or relative/malformed internal paths).
+        """
+        if not internal_root_hosts:
+            return True
+        parsed = urlsplit(url.strip())
+        scheme = parsed.scheme.lower()
+        if not scheme and not parsed.netloc:
+            return True
+        if scheme not in ("http", "https"):
+            return False
+        host = parsed.netloc.lower().split(":")[0].removeprefix("www.")
+        if not host:
+            return True  # Keep malformed internal URLs with missing hostname inside hygiene checks
+        return any(host == root or host.endswith("." + root) for root in internal_root_hosts)
+
+    @classmethod
     def detect_site_hygiene(
         cls,
         site_crawl: SiteCrawlResult,
@@ -335,58 +354,85 @@ class UrlHygieneDetector:
         canonical_chains: Optional[Dict[str, CanonicalChainRecord]] = None,
     ) -> List[HygieneAnomaly]:
         """
-        Detect URL hygiene anomalies across all records and discovered links in a SiteCrawlResult.
+        Detect internal URL hygiene anomalies across all records and internal discovered links
+        in a SiteCrawlResult. External link variations are separated into
+        site_crawl.external_link_observations and never reported as internal site defects.
         """
         index = RecordLookupIndex(site_crawl.crawl_records)
-        all_urls: Set[str] = set()
+
+        # Establish internal site hosts strictly from in-scope crawl_records
+        internal_root_hosts: Set[str] = set()
+        for rec in site_crawl.crawl_records:
+            if rec.url:
+                rec_host = urlsplit(rec.url.strip()).netloc.lower().split(":")[0].removeprefix("www.")
+                if rec_host:
+                    internal_root_hosts.add(rec_host)
+
+        internal_urls: Set[str] = set()
+        external_urls: Set[str] = set()
 
         for rec in site_crawl.crawl_records:
             if rec.url:
                 clean_u = urlsplit(rec.url.strip())._replace(fragment="").geturl()
-                all_urls.add(clean_u)
+                internal_urls.add(clean_u)
             for link in rec.discovered_links:
-                if link and (link.startswith("http://") or link.startswith("https://")):
-                    clean_l = urlsplit(link.strip())._replace(fragment="").geturl()
-                    all_urls.add(clean_l)
-
-        # Group URLs by hygiene key
-        buckets: Dict[str, List[str]] = {}
-        for u in all_urls:
-            key = cls.get_hygiene_key(u)
-            if key:
-                buckets.setdefault(key, []).append(u)
-
-        anomalies: List[HygieneAnomaly] = []
-        seen_pairs: Set[Tuple[str, str]] = set()
-
-        for key, urls in buckets.items():
-            unique_urls = list(dict.fromkeys(urls))
-            if len(unique_urls) < 2:
-                continue
-
-            for i in range(len(unique_urls)):
-                for j in range(i + 1, len(unique_urls)):
-                    u1 = unique_urls[i]
-                    u2 = unique_urls[j]
-
-                    pair_key = tuple(sorted([u1, u2]))
-                    if pair_key in seen_pairs:
+                if not link:
+                    continue
+                link_s = link.strip()
+                if not link_s or link_s.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+                    continue
+                if link_s.startswith("http://") or link_s.startswith("https://") or ":" not in link_s.split("/")[0]:
+                    clean_l = urlsplit(link_s)._replace(fragment="").geturl()
+                    if not clean_l:
                         continue
-                    seen_pairs.add(pair_key)
+                    if cls._is_internal_url(clean_l, internal_root_hosts):
+                        internal_urls.add(clean_l)
+                    elif clean_l.startswith(("http://", "https://")):
+                        external_urls.add(clean_l)
 
-                    rec1 = index.lookup(u1)
-                    rec2 = index.lookup(u2)
+        def _find_bucket_anomalies(url_pool: Set[str]) -> List[HygieneAnomaly]:
+            buckets: Dict[str, List[str]] = {}
+            for u in sorted(url_pool):
+                key = cls.get_hygiene_key(u)
+                if key:
+                    buckets.setdefault(key, []).append(u)
 
-                    anomaly = cls.analyze_pair(
-                        u1,
-                        u2,
-                        rec_a=rec1,
-                        rec_b=rec2,
-                        redirect_chains=redirect_chains,
-                        canonical_chains=canonical_chains,
-                    )
-                    if anomaly:
-                        anomalies.append(anomaly)
+            found: List[HygieneAnomaly] = []
+            seen_pairs: Set[Tuple[str, str]] = set()
+
+            for key, urls in buckets.items():
+                unique_urls = list(dict.fromkeys(urls))
+                if len(unique_urls) < 2:
+                    continue
+
+                for i in range(len(unique_urls)):
+                    for j in range(i + 1, len(unique_urls)):
+                        u1 = unique_urls[i]
+                        u2 = unique_urls[j]
+
+                        pair_key = tuple(sorted([u1, u2]))
+                        if pair_key in seen_pairs:
+                            continue
+                        seen_pairs.add(pair_key)
+
+                        rec1 = index.lookup(u1)
+                        rec2 = index.lookup(u2)
+
+                        anomaly = cls.analyze_pair(
+                            u1,
+                            u2,
+                            rec_a=rec1,
+                            rec_b=rec2,
+                            redirect_chains=redirect_chains,
+                            canonical_chains=canonical_chains,
+                        )
+                        if anomaly:
+                            found.append(anomaly)
+            return found
+
+        anomalies = _find_bucket_anomalies(internal_urls)
+        external_obs = _find_bucket_anomalies(external_urls)
 
         site_crawl.hygiene_anomalies = anomalies
+        site_crawl.external_link_observations = external_obs
         return anomalies

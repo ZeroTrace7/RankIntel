@@ -21,6 +21,7 @@ from rankintel.engines.topic_intelligence_engine import (
     TopicIntelligenceEngine,
     is_word_bounded_substring,
 )
+from rankintel.engines.search_signal_engine import clean_display_term
 
 
 class SiteTopicAnalyzer:
@@ -105,8 +106,9 @@ class SiteTopicAnalyzer:
                         topic_title_h1[norm] = True
                     for ent in top.associated_entities:
                         topic_associated_entities[norm].add(ent)
-                    if norm not in topic_display_names or len(top.topic_name) > len(topic_display_names[norm]):
-                        topic_display_names[norm] = top.topic_name
+                    clean_top_name = clean_display_term(top.topic_name) or norm
+                    if norm not in topic_display_names or len(clean_top_name) > len(topic_display_names[norm]):
+                        topic_display_names[norm] = clean_top_name
 
                     # Merge supporting terms
                     for mem in top.supporting_terms:

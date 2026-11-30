@@ -27,7 +27,7 @@ from rankintel.engines.content_engine import ContentEngine, STOPWORDS
 
 PUNCTUATION_STRIP_REGEX = re.compile(r"^[^\w]+|[^\w]+$")
 WHITESPACE_COLLAPSE_REGEX = re.compile(r"\s+")
-SPLIT_DELIMITERS_REGEX = re.compile(r"[\s\|\-–—•,:;/\\()\[\]{}]+")
+SPLIT_DELIMITERS_REGEX = re.compile(r"(?<!\d)\.(?=\s|$)|(?<!\w)-(?!\w)|[\s\|–—•,;\\()\[\]{}]+|(?<!\d):(?!\d)|/(?!\w*-\w*)")
 
 # Common uninformative boilerplate alt/title phrases to disregard
 GENERIC_IGNORE_TERMS: Set[str] = {
@@ -38,18 +38,42 @@ GENERIC_IGNORE_TERMS: Set[str] = {
 }
 
 
+def clean_display_term(term: str) -> str:
+    """
+    Deterministically remove wrapping quotes and trailing sentence punctuation while
+    preserving original casing and internal technical identifiers (decimals, IS codes,
+    hyphens, slashes, e.g. 'IS 1786:2008', 'ISO/IEC 17025', '0.5%', 'Durg-Bhilai').
+    """
+    if not term:
+        return ""
+    t = WHITESPACE_COLLAPSE_REGEX.sub(" ", term).strip()
+    # Iteratively strip outer wrapping quotes/sentence punctuation without damaging internal punctuation
+    prev = None
+    while t and t != prev:
+        prev = t
+        # Preserve multi-dot abbreviations like 'U.S.' / 'Ph.D.' while stripping single trailing period
+        if re.search(r"(?:^|\s)(?:[A-Za-z]\.){2,}$", t):
+            t = re.sub(r"""^[\s"'“”‘’(\[{<,;!?]+|[\s"'“”‘’,;!?\]}>]+$""", "", t).strip()
+        else:
+            t = re.sub(r"""^[\s"'“”‘’(\[{<.,;:!?]+|[\s"'“”‘’.,;:!?\]}>]+$""", "", t).strip()
+        # Keep trailing '%' or '+' if attached to digits, strip unmatched trailing ')'
+        if t.endswith(")") and "(" not in t:
+            t = t[:-1].rstrip()
+    return t
+
+
 def normalize_term(term: str) -> str:
     """
     Safely and deterministically normalizes a term or phrase:
     - Lowercases text
     - Collapses internal whitespace
-    - Strips edge punctuation
+    - Strips edge punctuation while preserving internal identifiers/decimals/hyphens
     - Replaces underscores with spaces
     - Avoids aggressive stemming or singularization to protect technical and brand terms.
     """
     if not term:
         return ""
-    t = term.lower().strip()
+    t = clean_display_term(term).lower()
     t = t.replace("_", " ")
     t = PUNCTUATION_STRIP_REGEX.sub("", t)
     t = WHITESPACE_COLLAPSE_REGEX.sub(" ", t).strip()
@@ -112,11 +136,12 @@ class SearchSignalEngine:
                 return
             if norm in STOPWORDS or norm in GENERIC_IGNORE_TERMS:
                 return
+            display_raw = clean_display_term(raw_t) or norm
 
             if norm not in term_map:
                 term_map[norm] = {
                     "term": norm,
-                    "raw_term": raw_t.strip(),
+                    "raw_term": display_raw,
                     "category": category,
                     "locations": set(),
                     "occurrences": [],
@@ -125,6 +150,11 @@ class SearchSignalEngine:
                     "is_entity": is_entity,
                     "entity_type": entity_type,
                 }
+            else:
+                # Prefer clean capitalized form over all-lowercase when clean lengths match
+                existing_raw = term_map[norm]["raw_term"]
+                if existing_raw.islower() and not display_raw.islower():
+                    term_map[norm]["raw_term"] = display_raw
             entry = term_map[norm]
             entry["locations"].add(loc)
             entry["total_occurrences"] += 1
@@ -157,8 +187,8 @@ class SearchSignalEngine:
                 title_val = title_tag.string.strip()
 
         if title_val:
-            # Segment title by delimiters (e.g., "Acme Solutions | Industrial Testing")
-            segments = [s.strip() for s in re.split(r"[|–—•\-:]", title_val) if s.strip()]
+            # Segment title by delimiters and sentence boundaries (preserving internal IS/decimal punctuation)
+            segments = [s.strip() for s in re.split(r"(?<!\d)\.(?=\s|$)|[|–—•]|\s[-:]\s", title_val) if s.strip()]
             for seg in segments:
                 norm_seg = normalize_term(seg)
                 if norm_seg and norm_seg not in STOPWORDS and len(norm_seg.split()) <= 5:

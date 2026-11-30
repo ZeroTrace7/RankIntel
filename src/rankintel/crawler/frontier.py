@@ -36,6 +36,8 @@ class CrawlFrontier:
         self.duplicate_count: int = 0
         self.non_html_count: int = 0
         self.out_of_domain_count: int = 0
+        self.raw_link_encounters: int = 0
+        self.discovered_in_scope_urls: Set[str] = set()
         self.pages_discovered: int = 0
 
     def add_url(
@@ -52,7 +54,7 @@ class CrawlFrontier:
         if not url:
             return False
 
-        self.pages_discovered += 1
+        self.raw_link_encounters += 1
 
         # Reject non-HTML mime types (images, pdfs, archives)
         if not UrlNormalizer.is_crawlable_mime(url):
@@ -64,13 +66,15 @@ class CrawlFrontier:
             self.out_of_domain_count += 1
             return False
 
+        # Normalization before counting unique in-scope discovery
+        norm_url = UrlNormalizer.normalize_for_crawl(url, parent_url)
+        identity_url = UrlNormalizer.get_url_identity(url, parent_url)
+        self.discovered_in_scope_urls.add(norm_url)
+        self.pages_discovered = len(self.discovered_in_scope_urls)
+
         # Depth ceiling
         if depth > self.config.max_depth:
             return False
-
-        # Normalization
-        norm_url = UrlNormalizer.normalize_for_crawl(url, parent_url)
-        identity_url = UrlNormalizer.get_url_identity(url, parent_url)
 
         # Deduplication
         if norm_url in self.enqueued or norm_url in self.visited:
@@ -315,6 +319,7 @@ class CrawlFrontier:
             completeness_status=completeness,
             pages_crawled=self.fetched_count,
             pages_discovered=self.pages_discovered,
+            raw_link_encounters=self.raw_link_encounters,
             pages_queued=status_counts.get("QUEUED", 0),
             pages_blocked=status_counts.get("BLOCKED", 0),
             pages_skipped=status_counts.get("SKIPPED", 0),

@@ -2150,6 +2150,7 @@ class SiteCrawlResult(BaseModel):
     completeness_status: str = "CRAWL_COMPLETE"
     pages_crawled: int = 0
     pages_discovered: int = 0
+    raw_link_encounters: int = 0
     pages_queued: int = 0
     pages_blocked: int = 0
     pages_skipped: int = 0
@@ -2178,6 +2179,7 @@ class SiteCrawlResult(BaseModel):
     redirect_chains: Dict[str, RedirectChainRecord] = Field(default_factory=dict)
     canonical_chains: Dict[str, CanonicalChainRecord] = Field(default_factory=dict)
     hygiene_anomalies: List[HygieneAnomaly] = Field(default_factory=list)
+    external_link_observations: List[HygieneAnomaly] = Field(default_factory=list)
     link_graph: Optional[InternalLinkGraphSummary] = None
     sitemap_reconciliation: Optional[SitemapReconciliationSummary] = None
     bot_matrix: Optional[BotMatrixReport] = None

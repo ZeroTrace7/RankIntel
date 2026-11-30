@@ -17,6 +17,7 @@ from rankintel.models.schema import (
     SearchSignalConfidence,
 )
 from rankintel.engines.search_intent_engine import SearchIntentEngine
+from rankintel.engines.search_signal_engine import clean_display_term
 
 
 class SiteTopicCoverageAnalyzer:
@@ -102,7 +103,7 @@ class SiteTopicCoverageAnalyzer:
             if site_crawl.topic_intelligence and site_crawl.topic_intelligence.topics:
                 for t in site_crawl.topic_intelligence.topics:
                     norm = t.normalized_name
-                    topic_display_names[norm] = t.topic_name
+                    topic_display_names[norm] = clean_display_term(t.topic_name) or norm
                     for p in t.page_urls:
                         topic_pages_map[norm].add(p)
                     if t.associated_entities:
@@ -112,8 +113,9 @@ class SiteTopicCoverageAnalyzer:
             if site_crawl.query_page_intelligence and site_crawl.query_page_intelligence.concept_relationships:
                 for rel in site_crawl.query_page_intelligence.concept_relationships:
                     norm = rel.normalized_concept
-                    if norm not in topic_display_names or len(rel.concept) > len(topic_display_names[norm]):
-                        topic_display_names[norm] = rel.concept
+                    clean_rel = clean_display_term(rel.concept) or norm
+                    if norm not in topic_display_names or len(clean_rel) > len(topic_display_names[norm]):
+                        topic_display_names[norm] = clean_rel
                     for p in rel.page_urls:
                         topic_pages_map[norm].add(p)
                     for dp in rel.direct_pages:

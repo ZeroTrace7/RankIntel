@@ -150,6 +150,40 @@ def format_postal_address(addr: Any) -> Optional[str]:
     return None
 
 
+def extract_address_segments(addr_tag: Any) -> List[Tuple[Optional[str], str]]:
+    """
+    Split a <address> HTML element into distinct physical location segments so
+    multi-branch footers (separated by <br>, block tags, or labelled centre headers)
+    are preserved as separate addresses rather than one concatenated string.
+    Returns list of (optional_label, address_text).
+    """
+    if not addr_tag:
+        return []
+    raw_lines = [
+        re.sub(r"\s+", " ", line).strip()
+        for line in addr_tag.get_text(separator="\n", strip=True).splitlines()
+    ]
+    raw_lines = [line for line in raw_lines if line and len(line) > 5]
+    if not raw_lines:
+        return []
+
+    label_split_re = re.compile(
+        r"(?=(?:^|\s)[A-Z][A-Za-z0-9\s\-&]{1,40}?(?:Operating Centre|Operating Center|Branch Office|Head Office|Registered Office|Corporate Office|Regional Office|Centre|Center|Office)\s*:)"
+    )
+    segments: List[Tuple[Optional[str], str]] = []
+    for line in raw_lines:
+        parts = [p.strip() for p in label_split_re.split(line) if p and p.strip()]
+        for part in parts:
+            if len(part) <= 5:
+                continue
+            m = re.match(r"^([A-Za-z][A-Za-z0-9\s\-&]{1,50}):\s*(.+)$", part)
+            if m and len(m.group(2).strip()) > 5:
+                segments.append((m.group(1).strip(), m.group(2).strip()[:250]))
+            else:
+                segments.append((None, part[:250]))
+    return segments
+
+
 class EntityEngine:
     """
     Deterministic, evidence-driven Entity Intelligence Engine.
@@ -272,6 +306,18 @@ class EntityEngine:
 
             for item in items:
                 cls._parse_jsonld_item(item, page_url, entities, relationships)
+                for sub_key in ("department", "subOrganization"):
+                    sub_val = item.get(sub_key)
+                    sub_list = sub_val if isinstance(sub_val, list) else ([sub_val] if isinstance(sub_val, dict) else [])
+                    for sub_item in sub_list:
+                        if isinstance(sub_item, dict):
+                            cls._parse_jsonld_item(
+                                sub_item,
+                                page_url,
+                                entities,
+                                relationships,
+                                raw_context=f"JSON-LD {sub_key}",
+                            )
 
         return entities, relationships
 
@@ -282,6 +328,7 @@ class EntityEngine:
         page_url: str,
         entities: List[DetectedEntity],
         relationships: List[EntityRelationship],
+        raw_context: Optional[str] = None,
     ):
         raw_types = item.get("@type")
         if not raw_types:
@@ -364,6 +411,7 @@ class EntityEngine:
             address=address_str,
             same_as=same_as,
             identifiers=identifiers,
+            raw_context=raw_context,
             confidence_nature=EvidenceNature.OBSERVED,
         )
         entities.append(ent)
@@ -605,31 +653,37 @@ class EntityEngine:
                     confidence_nature=EvidenceNature.OBSERVED,
                 ))
 
-        # 2. <address> tag
-        addr_tag = soup.find("address")
-        if addr_tag:
-            addr_text = addr_tag.get_text(separator=" ", strip=True)
-            if addr_text and len(addr_text) > 5 and len(addr_text) < 250:
-                entities.append(DetectedEntity(
-                    entity_type=EntityType.LOCAL_BUSINESS,
-                    name=addr_text[:60],
-                    normalized_name=normalize_entity_name(addr_text[:60]),
-                    source=EntitySource.VISIBLE_HTML,
-                    signal_type=EntitySignalType.CONTACT_SIGNAL,
-                    url=page_url,
-                    address=addr_text,
-                    raw_context="<address> tag content",
-                    confidence_nature=EvidenceNature.OBSERVED,
-                ))
+        # 2. <address> tags (preserve separate physical locations without concatenating branches)
+        for addr_tag in soup.find_all("address"):
+            for label, addr_text in extract_address_segments(addr_tag):
+                if re.fullmatch(r"[\+\d\s\-\(\).]{7,25}", addr_text):
+                    continue
+                if "@" in addr_text and not re.search(r"\b(?:road|street|plot|floor|nagar|india|\d{5,6})\b", addr_text, re.I):
+                    continue
+                if label and label.strip().lower() in ("direct phone", "phone", "telephone", "mobile", "email", "whatsapp"):
+                    continue
+                if len(addr_text) > 5 and len(addr_text) < 250:
+                    disp_name = label or addr_text[:60]
+                    entities.append(DetectedEntity(
+                        entity_type=EntityType.PLACE,
+                        name=disp_name,
+                        normalized_name=normalize_entity_name(disp_name),
+                        source=EntitySource.VISIBLE_HTML,
+                        signal_type=EntitySignalType.CONTACT_SIGNAL,
+                        url=page_url,
+                        address=addr_text,
+                        raw_context="<address> tag content",
+                        confidence_nature=EvidenceNature.OBSERVED,
+                    ))
 
-        # 3. Visible tel: links
+        # 3. Visible tel: links (contact details, never LocalBusiness/Organization entities)
         for a_tel in soup.find_all("a", href=re.compile(r"^tel:", re.I))[:3]:
             href = a_tel.get("href", "")
             raw_phone = href[4:].strip()
             clean_phone = normalize_phone_number(raw_phone)
             if clean_phone and len(clean_phone) >= 7:
                 entities.append(DetectedEntity(
-                    entity_type=EntityType.LOCAL_BUSINESS,
+                    entity_type=EntityType.OTHER,
                     name=f"Contact Phone ({clean_phone})",
                     normalized_name=clean_phone,
                     source=EntitySource.VISIBLE_HTML,
@@ -640,13 +694,13 @@ class EntityEngine:
                     confidence_nature=EvidenceNature.OBSERVED,
                 ))
 
-        # 4. Visible mailto: links
+        # 4. Visible mailto: links (contact details, never Organization entities)
         for a_mail in soup.find_all("a", href=re.compile(r"^mailto:", re.I))[:2]:
             href = a_mail.get("href", "")
             raw_mail = href[7:].split("?")[0].strip()
             if raw_mail and "@" in raw_mail and len(raw_mail) < 80:
                 entities.append(DetectedEntity(
-                    entity_type=EntityType.ORGANIZATION,
+                    entity_type=EntityType.OTHER,
                     name=f"Contact Email ({raw_mail})",
                     normalized_name=raw_mail.lower(),
                     source=EntitySource.VISIBLE_HTML,

@@ -17,6 +17,7 @@ from rankintel.models.schema import (
     SearchSignalConfidence,
 )
 from rankintel.engines.query_page_mapping_engine import QueryPageMappingEngine
+from rankintel.engines.search_signal_engine import clean_display_term
 
 
 class SiteQueryPageAnalyzer:
@@ -96,8 +97,9 @@ class SiteQueryPageAnalyzer:
                 for item in page_intel.mapped_concepts:
                     norm = item.normalized_concept
                     concept_page_evidences[norm].append(item)
-                    if norm not in concept_display_names or len(item.concept) > len(concept_display_names[norm]):
-                        concept_display_names[norm] = item.concept
+                    clean_disp = clean_display_term(item.concept) or norm
+                    if norm not in concept_display_names or len(clean_disp) > len(concept_display_names[norm]):
+                        concept_display_names[norm] = clean_disp
                     if norm not in concept_natures:
                         concept_natures[norm] = item.concept_nature
 

@@ -22,7 +22,7 @@ from rankintel.models.schema import (
     QueryPageEvidence,
     PageQueryEvidence,
 )
-from rankintel.engines.search_signal_engine import normalize_term, STOPWORDS
+from rankintel.engines.search_signal_engine import normalize_term, clean_display_term, STOPWORDS
 
 
 def tokenize_concept(text: str) -> List[str]:
@@ -110,7 +110,7 @@ class QueryPageMappingEngine:
             for t in topics:
                 norm = normalize_term(t.normalized_name)
                 if norm and len(norm) >= 3:
-                    candidate_concepts[norm] = (t.topic_name, "EVIDENCED_TOPIC")
+                    candidate_concepts[norm] = (clean_display_term(t.topic_name) or norm, "EVIDENCED_TOPIC")
 
             for s in signals:
                 norm = normalize_term(s.term)
@@ -130,7 +130,7 @@ class QueryPageMappingEngine:
                 )
                 if is_structural or s.total_occurrences >= 2 or s.confidence == SearchSignalConfidence.DIRECT:
                     if norm not in candidate_concepts:
-                        candidate_concepts[norm] = (s.raw_term or s.term, "OBSERVED_CONCEPT")
+                        candidate_concepts[norm] = (clean_display_term(s.raw_term) or s.term, "OBSERVED_CONCEPT")
 
             for ent_norm in entity_names:
                 if ent_norm and len(ent_norm) >= 3 and ent_norm not in candidate_concepts:

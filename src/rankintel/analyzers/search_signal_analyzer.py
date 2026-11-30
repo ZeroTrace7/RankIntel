@@ -16,7 +16,7 @@ from rankintel.models.schema import (
     SearchSignalStatementType,
     SearchSignalLocation,
 )
-from rankintel.engines.search_signal_engine import SearchSignalEngine, normalize_term
+from rankintel.engines.search_signal_engine import SearchSignalEngine, clean_display_term, normalize_term
 
 
 class SiteSearchSignalAnalyzer:
@@ -84,8 +84,9 @@ class SiteSearchSignalAnalyzer:
                     concept_prominent_pages[c].add(url)
                 if sig.is_entity:
                     concept_entity_meta[c] = (True, sig.entity_type)
-                if c not in concept_raw_forms or len(sig.raw_term) > len(concept_raw_forms[c]):
-                    concept_raw_forms[c] = sig.raw_term
+                clean_raw = clean_display_term(sig.raw_term) or c
+                if c not in concept_raw_forms or len(clean_raw) > len(concept_raw_forms[c]):
+                    concept_raw_forms[c] = clean_raw
 
         # Identify recurring concepts:
         # A concept is recurring if it appears across >= 2 pages (or if total pages crawled == 1, appears >= 3 times)

@@ -23,7 +23,7 @@ from rankintel.models.schema import (
     TopicRelationshipType,
     PageTopicIntelligence,
 )
-from rankintel.engines.search_signal_engine import normalize_term
+from rankintel.engines.search_signal_engine import normalize_term, clean_display_term
 
 # Common stopwords to exclude from token overlap matching
 STOPWORDS: Set[str] = {
@@ -246,7 +246,7 @@ class TopicIntelligenceEngine:
 
                     term_memberships.append(
                         TopicTermMembership(
-                            term=sig_item.raw_term if sig_item else m_term,
+                            term=(clean_display_term(sig_item.raw_term) or m_term) if sig_item else m_term,
                             normalized_term=m_term,
                             membership_type=m_type,
                             occurrences_count=occ_count,
@@ -259,7 +259,7 @@ class TopicIntelligenceEngine:
                 display_name = anchor
                 matching_sig = signal_by_term.get(anchor)
                 if matching_sig and matching_sig.raw_term:
-                    display_name = matching_sig.raw_term
+                    display_name = clean_display_term(matching_sig.raw_term) or anchor
 
                 derived_topics.append(
                     TopicEvidence(

@@ -59,6 +59,8 @@ class SiteEntityAnalyzer:
         candidate_frequencies: Dict[str, int] = defaultdict(int)
         candidate_sources: Dict[str, Set[str]] = defaultdict(set)
         candidate_reasons: Dict[str, List[str]] = defaultdict(list)
+        candidate_is_org_type: Set[str] = set()
+        candidate_is_sub_entity: Set[str] = set()
         root_declarations: Set[str] = set()
 
         records_to_process = [
@@ -85,14 +87,26 @@ class SiteEntityAnalyzer:
             is_root_page = (url == root_url)
 
             # Analyze organization and local business signals for site-wide candidate selection
+            # Strictly exclude contact details (emails, phones, raw address fragments)
             for ent in evidence.detected_entities:
-                if ent.entity_type in (EntityType.ORGANIZATION, EntityType.LOCAL_BUSINESS):
+                if (
+                    ent.entity_type in (EntityType.ORGANIZATION, EntityType.LOCAL_BUSINESS)
+                    and ent.signal_type != EntitySignalType.CONTACT_SIGNAL
+                    and not ent.name.startswith(("Contact Email", "Contact Phone"))
+                    and "@" not in ent.name
+                ):
                     norm = ent.normalized_name or normalize_entity_name(ent.name)
                     if not norm:
                         continue
 
                     candidate_frequencies[norm] += 1
                     candidate_sources[norm].add(ent.source.value)
+                    if ent.entity_type == EntityType.ORGANIZATION:
+                        candidate_is_org_type.add(norm)
+                    if ent.raw_context and "JSON-LD department" in ent.raw_context:
+                        candidate_is_sub_entity.add(norm)
+                    elif ent.source == EntitySource.JSON_LD and not (ent.raw_context and "subOrganization" in ent.raw_context):
+                        candidate_is_sub_entity.discard(norm)
 
                     if ent.source == EntitySource.JSON_LD:
                         candidate_reasons[norm].append(f"Structured {ent.structured_data_type or 'Organization'} JSON-LD on `{url}`")
@@ -124,13 +138,17 @@ class SiteEntityAnalyzer:
 
         if candidate_frequencies:
             # Score candidates neutrally:
-            # +10 for root declaration, +5 for JSON-LD, +2 per occurrence
+            # Prefer explicit root Organization JSON-LD and consistent brand signals over branch sub-entities
             def score_candidate(c_norm: str) -> int:
                 score = candidate_frequencies[c_norm] * 2
                 if c_norm in root_declarations:
                     score += 10
                 if "JSON_LD" in candidate_sources[c_norm]:
-                    score += 5
+                    score += 12 if c_norm in candidate_is_org_type else 8
+                if "META_TAG" in candidate_sources[c_norm]:
+                    score += 6
+                if c_norm in candidate_is_sub_entity and c_norm not in candidate_is_org_type:
+                    score -= 6
                 return score
 
             best_norm = max(candidate_frequencies.keys(), key=score_candidate)

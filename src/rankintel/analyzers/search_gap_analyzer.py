@@ -109,15 +109,31 @@ class SearchGapAnalyzer:
             page_h2_counts: Dict[str, int] = {}
             page_h2_texts: Dict[str, List[str]] = defaultdict(list)
 
+            record_map = {rec.url: rec for rec in records}
+
             if site_crawl.content_intelligence and site_crawl.content_intelligence.page_content_evidence:
                 for url, cnt in site_crawl.content_intelligence.page_content_evidence.items():
                     page_word_counts[url] = cnt.main_content_word_count
-                    page_h2_counts[url] = cnt.heading_structure.h2_count if cnt.heading_structure else 0
-                    if cnt.heading_structure and cnt.heading_structure.heading_hierarchy:
-                        page_h2_texts[url] = [
-                            h.heading_text for h in cnt.heading_structure.heading_hierarchy
-                            if h.level == 2
+                    hs = cnt.heading_structure
+                    page_h2_counts[url] = hs.h2_count if hs else 0
+                    h2_texts = (
+                        [
+                            sec.heading_text.strip()
+                            for sec in hs.sections
+                            if sec.heading_tag and sec.heading_tag.lower() == "h2" and sec.heading_text and sec.heading_text.strip()
                         ]
+                        if hs and hs.sections
+                        else []
+                    )
+                    if hs and hs.h2_count > len(h2_texts):
+                        rec = record_map.get(url)
+                        if rec and getattr(rec, "h2_tags", None):
+                            h2_texts = [t.strip() for t in rec.h2_tags if t and t.strip()]
+                        elif rec and rec.raw_html:
+                            _, _, ext_h2s, _ = extract_page_text_elements(rec.raw_html)
+                            if ext_h2s:
+                                h2_texts = ext_h2s
+                    page_h2_texts[url] = h2_texts
             else:
                 for rec in records:
                     url = rec.url
