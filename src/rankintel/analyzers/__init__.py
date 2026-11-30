@@ -23,6 +23,8 @@ from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAn
 from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
 from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
+from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
+from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
 
 __all__ = [
     "TrustEvaluator",
@@ -47,4 +49,6 @@ __all__ = [
     "SiteMetaConsistencyAnalyzer",
     "GscQueryCannibalizationAnalyzer",
     "HreflangValidationAnalyzer",
+    "CrawlEfficiencyAnalyzer",
+    "AssetWasteAnalyzer",
 ]

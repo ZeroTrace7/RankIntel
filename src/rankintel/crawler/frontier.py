@@ -567,4 +567,26 @@ class CrawlFrontier:
                 analyses=[f"Hreflang validation failed during crawl aggregation: {e}"],
             )
 
+        try:
+            from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
+            result.crawl_efficiency_intelligence = CrawlEfficiencyAnalyzer.analyze_site(result)
+        except Exception as e:
+            from rankintel.models.schema import CrawlEfficiencyEvidence, Milestone7Status
+            result.crawl_efficiency_intelligence = CrawlEfficiencyEvidence(
+                status=Milestone7Status.ERROR,
+                scope="site",
+                analyses=[f"Crawl efficiency analysis failed during crawl aggregation: {e}"],
+            )
+
+        try:
+            from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
+            result.asset_waste_intelligence = AssetWasteAnalyzer.analyze_site(result)
+        except Exception as e:
+            from rankintel.models.schema import AssetWasteEvidence, Milestone7Status
+            result.asset_waste_intelligence = AssetWasteEvidence(
+                status=Milestone7Status.ERROR,
+                scope="site",
+                analyses=[f"Asset waste analysis failed during crawl aggregation: {e}"],
+            )
+
         return result

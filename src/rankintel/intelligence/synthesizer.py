@@ -36,6 +36,8 @@ from rankintel.models.schema import (
     HostCanonicalFinding,
     SiteMetaConsistencyEvidence,
     HreflangValidationEvidence,
+    CrawlEfficiencyEvidence,
+    AssetWasteEvidence,
     GscCannibalizationEvidence,
     GscCannibalizationStatus,
     GscQueryCannibalizationClassification,
@@ -476,6 +478,20 @@ class IntelligenceSynthesizer:
             else None
         )
 
+        # 25. Crawl Efficiency & Asset Waste Reconciliation (Milestone 7 - Formula-Invariant)
+        ce_res = engine_results.get("crawl_efficiency_analyzer")
+        unified_crawl_efficiency = (
+            ce_res.crawl_efficiency
+            if (ce_res and ce_res.crawl_efficiency)
+            else None
+        )
+        aw_res = engine_results.get("asset_waste_analyzer")
+        unified_asset_waste = (
+            aw_res.asset_waste
+            if (aw_res and aw_res.asset_waste)
+            else None
+        )
+
         # Build Prioritized Actions
         actions = self._build_prioritized_actions(
             unified_on_page,
@@ -494,6 +510,8 @@ class IntelligenceSynthesizer:
             host_canonical=unified_host_canonical,
             meta_consistency=unified_meta_consistency,
             hreflang=unified_hreflang,
+            crawl_efficiency=unified_crawl_efficiency,
+            asset_waste=unified_asset_waste,
         )
 
         # Generate Production Fixes — only when genuinely needed
@@ -551,6 +569,8 @@ class IntelligenceSynthesizer:
             unified_host_canonical=unified_host_canonical,
             unified_meta_consistency=unified_meta_consistency,
             unified_hreflang=unified_hreflang,
+            unified_crawl_efficiency=unified_crawl_efficiency,
+            unified_asset_waste=unified_asset_waste,
             cloud_intelligence=cloud_intelligence,
             fixes=fixes
         )
@@ -703,6 +723,8 @@ class IntelligenceSynthesizer:
         host_canonical: Optional[HostCanonicalMatrixEvidence] = None,
         meta_consistency: Optional[SiteMetaConsistencyEvidence] = None,
         hreflang: Optional[HreflangValidationEvidence] = None,
+        crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None,
+        asset_waste: Optional[AssetWasteEvidence] = None,
     ) -> List[PrioritizedAction]:
         actions: List[PrioritizedAction] = []
 
@@ -958,6 +980,30 @@ class IntelligenceSynthesizer:
                         finding=hf.description,
                         rationale=hf.recommended_action or f"Hreflang validation finding ({hf.code.value}; confidence: {hf.confidence}).",
                         engine_confidence=f"{hf.confidence} (Deterministic HTML, HTTP Link header & XML sitemap inspection)"
+                    ))
+
+        # Crawl Efficiency findings (HIGH / MEDIUM only, advisory)
+        if crawl_efficiency and crawl_efficiency.findings:
+            for cf in crawl_efficiency.findings[:8]:
+                if cf.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=cf.severity,
+                        title=cf.title,
+                        finding=cf.description,
+                        rationale=cf.recommended_action or f"Crawl efficiency finding ({cf.code}; confidence: {cf.confidence}).",
+                        engine_confidence=f"{cf.confidence} (Deterministic crawl frontier, normalization & link graph analysis)"
+                    ))
+
+        # Asset Waste findings (HIGH / MEDIUM only, advisory)
+        if asset_waste and asset_waste.findings:
+            for af in asset_waste.findings[:8]:
+                if af.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=af.severity,
+                        title=af.title,
+                        finding=af.description,
+                        rationale=af.recommended_action or f"Asset waste finding ({af.code}; confidence: {af.confidence}).",
+                        engine_confidence=f"{af.confidence} (Browser/CDP & DOM resource observation)"
                     ))
 
         # Trust role-separation advisory (B2B consultancy vs accredited lab/cert body)

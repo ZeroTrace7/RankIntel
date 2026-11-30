@@ -602,4 +602,41 @@ class ProvenanceTagger:
                 confidence="high" if hl_ev.status.value in ("SUCCESS", "NOT_APPLICABLE") else "medium",
             ))
 
+        # 27. Crawl Efficiency Analysis (Milestone 7)
+        ce_res = engine_results.get("crawl_efficiency_analyzer")
+        if ce_res and ce_res.crawl_efficiency:
+            ce_ev = ce_res.crawl_efficiency
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Crawl Efficiency ({ce_ev.scope}): status={ce_ev.status.value}, "
+                    f"discovered={ce_ev.pages_discovered}, crawled={ce_ev.pages_crawled}, "
+                    f"findings={len(ce_ev.findings)}"
+                ),
+                source_file="CrawlFrontier, UrlNormalizer, InternalLinkGraphEngine, & XML Sitemaps",
+                engine="crawl_efficiency_analyzer",
+                evidence_snippet=(
+                    f"Completeness: {ce_ev.completeness_status}; "
+                    f"Confirmed orphans: {len(ce_ev.orphan_evidence.confirmed_orphan_urls)}"
+                ),
+                confidence="high" if ce_ev.status.value == "SUCCESS" else "medium",
+            ))
+
+        # 28. Asset Waste Analysis (Milestone 7)
+        aw_res = engine_results.get("asset_waste_analyzer")
+        if aw_res and aw_res.asset_waste:
+            aw_ev = aw_res.asset_waste
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Asset Waste ({aw_ev.scope}): status={aw_ev.status.value}, "
+                    f"resources={aw_ev.unique_resources_count}, "
+                    f"transfer_bytes={aw_ev.total_transfer_bytes if aw_ev.total_transfer_bytes is not None else 'unmeasured'}"
+                ),
+                source_file=f"{aw_ev.measurement_source} (Playwright/CDP, ResourceTiming & DOM)",
+                engine="asset_waste_analyzer",
+                evidence_snippet=(
+                    f"Failed: {aw_ev.failed_resources_count}; Unused Coverage: {aw_ev.unused_resource_coverage_status}"
+                ),
+                confidence="high" if aw_ev.status.value == "SUCCESS" else "medium",
+            ))
+
         return tags

@@ -117,6 +117,16 @@ def run_audit(
                     HreflangValidationAnalyzer.analyze_site(site_crawl)
                 if getattr(site_crawl, "hreflang_intelligence", None):
                     report.unified_hreflang = site_crawl.hreflang_intelligence
+                if not getattr(site_crawl, "crawl_efficiency_intelligence", None):
+                    from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
+                    site_crawl.crawl_efficiency_intelligence = CrawlEfficiencyAnalyzer.analyze_site(site_crawl)
+                report.unified_crawl_efficiency = site_crawl.crawl_efficiency_intelligence
+                from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
+                site_crawl.asset_waste_intelligence = AssetWasteAnalyzer.analyze_site(
+                    site_crawl,
+                    root_performance=report.unified_performance,
+                )
+                report.unified_asset_waste = site_crawl.asset_waste_intelligence
             if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
                 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
                 GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
@@ -299,6 +309,31 @@ def run_audit(
             "Hreflang Validation",
             f"{hl_ev.status.value} ({hl_ev.classification.value}, {hl_ev.total_annotations_found} annotations)",
             f"scope={hl_ev.scope} | mutual={hl_ev.valid_mutual_pairs_count}, missing={hl_ev.missing_return_links_count}, findings={len(hl_ev.findings)}"
+        )
+
+    ce_ev = (
+        report.site_crawl.crawl_efficiency_intelligence
+        if (report.site_crawl and getattr(report.site_crawl, "crawl_efficiency_intelligence", None))
+        else getattr(report, "unified_crawl_efficiency", None)
+    )
+    if ce_ev is not None:
+        table.add_row(
+            "Crawl Efficiency",
+            f"{ce_ev.status.value} ({ce_ev.pages_crawled}/{ce_ev.pages_discovered} crawled, max_depth={ce_ev.depth_distribution.max_observed_depth})",
+            f"scope={ce_ev.scope} | orphans={len(ce_ev.orphan_evidence.confirmed_orphan_urls)}, dup_ratio={ce_ev.url_normalization.duplicate_discovery_ratio:.1%}, findings={len(ce_ev.findings)}"
+        )
+
+    aw_ev = (
+        report.site_crawl.asset_waste_intelligence
+        if (report.site_crawl and getattr(report.site_crawl, "asset_waste_intelligence", None))
+        else getattr(report, "unified_asset_waste", None)
+    )
+    if aw_ev is not None:
+        tb_disp = f"{aw_ev.total_transfer_bytes:,}B" if aw_ev.total_transfer_bytes is not None else "unmeasured"
+        table.add_row(
+            "Asset Waste",
+            f"{aw_ev.status.value} ({aw_ev.unique_resources_count} assets, {tb_disp})",
+            f"scope={aw_ev.scope} | src={aw_ev.measurement_source}, failed={aw_ev.failed_resources_count}, findings={len(aw_ev.findings)}"
         )
 
     if getattr(report, "gsc_cannibalization_intelligence", None):

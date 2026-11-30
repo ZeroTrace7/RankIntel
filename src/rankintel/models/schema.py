@@ -201,6 +201,16 @@ class LabAssetSummary(BaseModel):
     status_code: Optional[int] = None
     mime_type: Optional[str] = None
     measurement_method: str = "unknown"
+    cache_control: Optional[str] = None
+    expires: Optional[str] = None
+    etag: Optional[str] = None
+    last_modified: Optional[str] = None
+    initiator_type: Optional[str] = None
+    initiator_url: Optional[str] = None
+    render_blocking_status: Optional[str] = None
+    request_count: int = 1
+    is_critical: bool = False
+    content_sha256: Optional[str] = None
 
 
 class LabFailedResource(BaseModel):
@@ -268,6 +278,7 @@ class PlaywrightLabViewportEvidence(BaseModel):
     document_transfer_bytes: Optional[int] = None
     resource_count: int = 0
     largest_assets: List[LabAssetSummary] = Field(default_factory=list)
+    all_assets: List[LabAssetSummary] = Field(default_factory=list)
     heavy_images_and_fonts: List[LabAssetSummary] = Field(default_factory=list)
     failed_resources: List[LabFailedResource] = Field(default_factory=list)
     critical_asset_issues: List[str] = Field(default_factory=list)
@@ -2519,6 +2530,8 @@ class SiteCrawlResult(BaseModel):
     external_visibility_intelligence: Optional[SiteExternalVisibilityIntelligence] = None
     meta_consistency_intelligence: Optional[SiteMetaConsistencyEvidence] = None
     hreflang_intelligence: Optional["HreflangValidationEvidence"] = None
+    crawl_efficiency_intelligence: Optional["CrawlEfficiencyEvidence"] = None
+    asset_waste_intelligence: Optional["AssetWasteEvidence"] = None
 
 
 class HostCanonicalStatus(str, Enum):
@@ -3164,6 +3177,257 @@ class HreflangValidationEvidence(BaseModel):
     limitations: List[str] = Field(default_factory=list)
 
 
+# ==============================================================================
+# Milestone 7 - Crawl Efficiency & Asset Waste Intelligence Models
+# ==============================================================================
+
+
+class Milestone7Status(str, Enum):
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+    BLOCKED = "BLOCKED"
+    ERROR = "ERROR"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+
+
+class CrawlEfficiencyThresholds(BaseModel):
+    excessive_depth_threshold: int = 4
+    low_inlink_threshold: int = 1
+    high_outlink_threshold: int = 100
+    high_duplicate_ratio_threshold: float = 0.25
+
+
+class CrawlEfficiencyFinding(BaseModel):
+    finding_id: str
+    code: str
+    severity: str  # HIGH, MEDIUM, LOW, INFO
+    confidence: str  # HIGH, MEDIUM, LOW
+    evidence_nature: str  # FACT, OBSERVED_MEASUREMENT, ANALYSIS, UNKNOWN, UNAVAILABLE
+    title: str
+    description: str
+    affected_urls: List[str] = Field(default_factory=list)
+    evidence_source: str = "crawl_frontier_and_link_graph"
+    observed_value: Any = None
+    threshold: Any = None
+    crawl_completeness: str = "UNKNOWN"
+    limitations: List[str] = Field(default_factory=list)
+    recommended_action: str = ""
+
+
+class CrawlUrlNormalizationEvidence(BaseModel):
+    total_raw_discoveries: int = 0
+    total_unique_normalized_urls: int = 0
+    duplicate_discovery_encounters: int = 0
+    duplicate_discovery_ratio: float = 0.0
+    tracking_parameter_variants: List[Dict[str, str]] = Field(default_factory=list)
+    trailing_slash_variants: List[Dict[str, str]] = Field(default_factory=list)
+    fragment_only_variants: List[Dict[str, str]] = Field(default_factory=list)
+    http_https_variants: List[Dict[str, str]] = Field(default_factory=list)
+    apex_www_variants: List[Dict[str, str]] = Field(default_factory=list)
+    canonical_aliases: List[Dict[str, str]] = Field(default_factory=list)
+    redirect_aliases: List[Dict[str, str]] = Field(default_factory=list)
+    duplicate_path_query_variants: List[Dict[str, str]] = Field(default_factory=list)
+    meaningful_query_param_urls: List[str] = Field(default_factory=list)
+    rejected_or_excluded_urls: Dict[str, int] = Field(default_factory=dict)
+
+
+class CrawlDepthDistribution(BaseModel):
+    homepage_url: Optional[str] = None
+    homepage_depth: Optional[int] = None
+    max_observed_depth: Optional[int] = None
+    average_depth: Optional[float] = None
+    excessive_depth_threshold: int = 4
+    pages_by_depth: Dict[str, int] = Field(default_factory=dict)
+    min_depth_by_url: Dict[str, Optional[int]] = Field(default_factory=dict)
+    internal_link_reachable_count: int = 0
+    sitemap_only_count: int = 0
+    internal_link_discovered_count: int = 0
+    excessive_depth_urls: List[str] = Field(default_factory=list)
+
+
+class OrphanPageEvidence(BaseModel):
+    crawl_complete: bool = False
+    confirmed_orphan_urls: List[str] = Field(default_factory=list)
+    potential_orphan_incomplete_crawl_urls: List[str] = Field(default_factory=list)
+    sitemap_only_discovery_urls: List[str] = Field(default_factory=list)
+    external_reference_only_urls: List[str] = Field(default_factory=list)
+    missing_link_graph_evidence_urls: List[str] = Field(default_factory=list)
+    classification_note: str = ""
+
+
+class InternalLinkGraphEvidence(BaseModel):
+    total_nodes: int = 0
+    total_unique_edges: int = 0
+    disconnected_components_count: int = 0
+    inbound_links_by_url: Dict[str, int] = Field(default_factory=dict)
+    outbound_links_by_url: Dict[str, int] = Field(default_factory=dict)
+    low_inlink_urls: List[str] = Field(default_factory=list)
+    high_outlink_urls: List[str] = Field(default_factory=list)
+    dead_end_urls: List[str] = Field(default_factory=list)
+    sitemap_disconnected_urls: List[str] = Field(default_factory=list)
+    template_repeated_links_count: int = 0
+    contextual_links_count: int = 0
+    template_vs_contextual_note: str = ""
+
+
+class SitemapCrawlReconciliation(BaseModel):
+    sitemap_available: bool = False
+    total_sitemap_urls: int = 0
+    sitemap_urls_not_in_internal_links: List[str] = Field(default_factory=list)
+    sitemap_redirect_urls: List[str] = Field(default_factory=list)
+    sitemap_noindex_urls: List[str] = Field(default_factory=list)
+    sitemap_blocked_or_unavailable_urls: List[str] = Field(default_factory=list)
+    sitemap_canonicalized_elsewhere_urls: List[str] = Field(default_factory=list)
+    indexable_crawled_missing_from_sitemap_urls: List[str] = Field(default_factory=list)
+    sitemap_duplicate_declarations: List[Dict[str, str]] = Field(default_factory=list)
+    sitemap_inconsistent_normalized_urls: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class CrawlEfficiencyEvidence(BaseModel):
+    status: Milestone7Status = Milestone7Status.INSUFFICIENT_EVIDENCE
+    scope: str = "site"  # single_page, site
+    provenance: str = "crawl_efficiency_analyzer"
+    completeness_status: str = "UNKNOWN"
+    crawl_completion_rate: float = 0.0
+    pages_discovered: int = 0
+    pages_crawled: int = 0
+    pages_fetched_success: int = 0
+    pages_blocked_or_unavailable: int = 0
+    redirect_encounters: int = 0
+    thresholds: CrawlEfficiencyThresholds = Field(default_factory=CrawlEfficiencyThresholds)
+    url_normalization: CrawlUrlNormalizationEvidence = Field(default_factory=CrawlUrlNormalizationEvidence)
+    depth_distribution: CrawlDepthDistribution = Field(default_factory=CrawlDepthDistribution)
+    orphan_evidence: OrphanPageEvidence = Field(default_factory=OrphanPageEvidence)
+    link_graph_evidence: InternalLinkGraphEvidence = Field(default_factory=InternalLinkGraphEvidence)
+    sitemap_reconciliation: SitemapCrawlReconciliation = Field(default_factory=SitemapCrawlReconciliation)
+    formula_definitions: Dict[str, str] = Field(default_factory=dict)
+    findings: List[CrawlEfficiencyFinding] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    unavailable_items: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
+class AssetWasteThresholds(BaseModel):
+    oversized_image_bytes: int = 250_000
+    oversized_js_bytes: int = 250_000
+    oversized_css_bytes: int = 100_000
+    oversized_font_bytes: int = 150_000
+    oversized_page_transfer_bytes: int = 3_000_000
+    short_cache_max_age_sec: int = 3600
+
+
+class AssetResourceEvidence(BaseModel):
+    url: str
+    normalized_url: str = ""
+    resource_category: str = "other"  # image, javascript, css, font, document, other
+    raw_resource_type: str = "other"
+    transfer_bytes: Optional[int] = None
+    encoded_body_bytes: Optional[int] = None
+    decoded_body_bytes: Optional[int] = None
+    http_status: Optional[int] = None
+    content_type: Optional[str] = None
+    cache_control: Optional[str] = None
+    expires: Optional[str] = None
+    etag: Optional[str] = None
+    last_modified: Optional[str] = None
+    cache_status: str = "UNAVAILABLE"  # CACHEABLE, SHORT_TTL, NO_CACHE_OR_NO_STORE, MISSING_CACHE_HEADERS, UNAVAILABLE
+    duration_ms: Optional[float] = None
+    initiator_type: Optional[str] = None
+    initiator_url: Optional[str] = None
+    is_critical: bool = False
+    is_render_blocking: Optional[bool] = None
+    is_lcp_resource: bool = False
+    is_third_party: bool = False
+    request_count: int = 1
+    failed: bool = False
+    failure_reason: Optional[str] = None
+    measurement_method: str = "unknown"
+    content_sha256: Optional[str] = None
+    observed_on_pages: List[str] = Field(default_factory=list)
+
+
+class AssetTypeSummary(BaseModel):
+    resource_category: str
+    request_count: int = 0
+    unique_urls_count: int = 0
+    measured_transfer_count: int = 0
+    total_transfer_bytes: Optional[int] = None
+    total_encoded_body_bytes: Optional[int] = None
+    total_decoded_body_bytes: Optional[int] = None
+    failed_count: int = 0
+
+
+class AssetWasteFinding(BaseModel):
+    finding_id: str
+    code: str
+    severity: str  # HIGH, MEDIUM, LOW, INFO
+    confidence: str  # HIGH, MEDIUM, LOW
+    evidence_nature: str  # FACT, OBSERVED_MEASUREMENT, ANALYSIS, UNKNOWN, UNAVAILABLE
+    title: str
+    description: str
+    affected_urls: List[str] = Field(default_factory=list)
+    affected_resources: List[str] = Field(default_factory=list)
+    evidence_source: str = "playwright_cdp_and_dom"
+    observed_value: Any = None
+    threshold: Any = None
+    measurement_conditions: str = ""
+    limitations: List[str] = Field(default_factory=list)
+    recommended_action: str = ""
+
+
+class CrossPageAssetSummary(BaseModel):
+    routes_evaluated: int = 0
+    routes_with_measured_bytes: int = 0
+    shared_assets_count: int = 0
+    shared_assets: List[Dict[str, Any]] = Field(default_factory=list)
+    per_route_payloads: List[Dict[str, Any]] = Field(default_factory=list)
+    unique_shared_download_bytes: Optional[int] = None
+    total_cold_transfer_across_routes_bytes: Optional[int] = None
+    theoretical_repeat_visit_cacheable_bytes: Optional[int] = None
+    savings_methodology_note: str = (
+        "Unique shared resource bytes are deduplicated across routes (never summed repeatedly as one-time savings). "
+        "Repeat-visit cacheability represents theoretical browser-cache reuse across visited routes, not production bandwidth."
+    )
+
+
+class AssetWasteEvidence(BaseModel):
+    status: Milestone7Status = Milestone7Status.UNAVAILABLE
+    scope: str = "single_page"  # single_page, site
+    provenance: str = "asset_waste_analyzer"
+    measurement_source: str = "unavailable"
+    measurement_conditions: str = ""
+    thresholds: AssetWasteThresholds = Field(default_factory=AssetWasteThresholds)
+    total_requests_observed: int = 0
+    unique_resources_count: int = 0
+    failed_resources_count: int = 0
+    total_transfer_bytes: Optional[int] = None
+    total_encoded_body_bytes: Optional[int] = None
+    total_decoded_body_bytes: Optional[int] = None
+    document_transfer_bytes: Optional[int] = None
+    lcp_resource_url: Optional[str] = None
+    lcp_resource_bytes: Optional[int] = None
+    unused_resource_coverage_status: str = "UNAVAILABLE_UNUSED_RESOURCE_COVERAGE"
+    type_summaries: Dict[str, AssetTypeSummary] = Field(default_factory=dict)
+    resources: List[AssetResourceEvidence] = Field(default_factory=list)
+    duplicate_url_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    duplicate_content_hash_groups: List[Dict[str, Any]] = Field(default_factory=list)
+    heuristic_query_variant_groups: List[Dict[str, Any]] = Field(default_factory=list)
+    cross_page_summary: Optional[CrossPageAssetSummary] = None
+    findings: List[AssetWasteFinding] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    unavailable_items: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -3197,6 +3461,8 @@ class EngineResult(BaseModel):
     meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
     gsc_cannibalization: Optional[GscCannibalizationEvidence] = None
     hreflang_validation: Optional[HreflangValidationEvidence] = None
+    crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None
+    asset_waste: Optional[AssetWasteEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -3329,6 +3595,8 @@ class SynthesisReport(BaseModel):
     unified_host_canonical: Optional[HostCanonicalMatrixEvidence] = None
     unified_meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
     unified_hreflang: Optional[HreflangValidationEvidence] = None
+    unified_crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None
+    unified_asset_waste: Optional[AssetWasteEvidence] = None
 
     site_crawl: Optional[SiteCrawlResult] = None
     

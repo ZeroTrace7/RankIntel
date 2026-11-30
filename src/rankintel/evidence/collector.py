@@ -33,6 +33,8 @@ from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
 from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
 from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
+from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
+from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
 from rankintel.models.schema import (
     EngineResult,
     SecurityStatus,
@@ -61,6 +63,9 @@ from rankintel.models.schema import (
     SiteMetaConsistencyEvidence,
     HreflangValidationEvidence,
     HreflangValidationStatus,
+    CrawlEfficiencyEvidence,
+    AssetWasteEvidence,
+    Milestone7Status,
 )
 import asyncio
 import concurrent.futures
@@ -966,6 +971,58 @@ class EvidenceCollector:
                 error_message=f"Hreflang validation analyzer failed: {e}",
                 hreflang_validation=HreflangValidationEvidence(
                     status=HreflangValidationStatus.ERROR,
+                    scope="single_page",
+                    limitations=[f"Evaluation failed: {e}"],
+                ),
+            )
+
+        # 25. Crawl Efficiency Evaluation (Milestone 7 - Single-Page Fallback, zero extra HTTP)
+        try:
+            ce_ev = CrawlEfficiencyAnalyzer.evaluate_page(
+                url=url,
+                raw_html=static_html or primary_html,
+                response_headers=headers if 'headers' in locals() else None,
+                status_code=on_page_data.status_code if ('on_page_data' in locals() and on_page_data) else None,
+                final_url=on_page_data.final_url if ('on_page_data' in locals() and on_page_data) else None,
+            )
+            results["crawl_efficiency_analyzer"] = EngineResult(
+                engine_name="crawl_efficiency_analyzer",
+                status="success" if ce_ev.status != Milestone7Status.ERROR else "error",
+                crawl_efficiency=ce_ev,
+            )
+        except Exception as e:
+            results["crawl_efficiency_analyzer"] = EngineResult(
+                engine_name="crawl_efficiency_analyzer",
+                status="error",
+                error_message=f"Crawl efficiency analyzer failed: {e}",
+                crawl_efficiency=CrawlEfficiencyEvidence(
+                    status=Milestone7Status.ERROR,
+                    scope="single_page",
+                    limitations=[f"Evaluation failed: {e}"],
+                ),
+            )
+
+        # 26. Asset Waste Evaluation (Milestone 7, reuses Playwright/CDP + ImageSEO + DOM)
+        try:
+            aw_ev = AssetWasteAnalyzer.evaluate_page(
+                url=url,
+                performance=perf_res.performance if (perf_res and perf_res.performance) else None,
+                image_seo=img_res.image_seo if ('img_res' in locals() and img_res and img_res.image_seo) else None,
+                raw_html=primary_html or static_html,
+                response_headers=headers if 'headers' in locals() else None,
+            )
+            results["asset_waste_analyzer"] = EngineResult(
+                engine_name="asset_waste_analyzer",
+                status="success" if aw_ev.status != Milestone7Status.ERROR else "error",
+                asset_waste=aw_ev,
+            )
+        except Exception as e:
+            results["asset_waste_analyzer"] = EngineResult(
+                engine_name="asset_waste_analyzer",
+                status="error",
+                error_message=f"Asset waste analyzer failed: {e}",
+                asset_waste=AssetWasteEvidence(
+                    status=Milestone7Status.ERROR,
                     scope="single_page",
                     limitations=[f"Evaluation failed: {e}"],
                 ),

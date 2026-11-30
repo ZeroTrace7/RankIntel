@@ -168,6 +168,7 @@ _DOM_TELEMETRY_JS = r"""
     encodedBodySize: typeof r.encodedBodySize === 'number' ? r.encodedBodySize : 0,
     decodedBodySize: typeof r.decodedBodySize === 'number' ? r.decodedBodySize : 0,
     duration: typeof r.duration === 'number' ? r.duration : 0,
+    renderBlockingStatus: r.renderBlockingStatus || null,
   }));
 
   const images = Array.from(document.querySelectorAll('img')).slice(0, 60).map((img) => ({
@@ -577,6 +578,7 @@ class PlaywrightLabCwvFallback:
             document_transfer_bytes=int(round(doc_bytes_med)) if doc_bytes_med is not None else None,
             resource_count=int(round(res_count_med)) if res_count_med is not None else 0,
             largest_assets=rep.get("largest_assets", []),
+            all_assets=rep.get("all_assets", []),
             heavy_images_and_fonts=rep.get("heavy_images_and_fonts", []),
             failed_resources=aggregated_failed,
             critical_asset_issues=critical_issues,
@@ -621,11 +623,15 @@ class PlaywrightLabCwvFallback:
                     if not req_id:
                         return
                     req = ev.get("request", {})
+                    init = ev.get("initiator", {}) or {}
                     cdp_requests[req_id] = {
                         "url": req.get("url", ""),
                         "type": str(ev.get("type", "Other")).lower(),
+                        "initiator_type": init.get("type"),
+                        "initiator_url": init.get("url"),
                         "status": None,
                         "mime": None,
+                        "headers": {},
                         "encoded": 0,
                         "failed": False,
                         "error_text": None,
@@ -639,6 +645,9 @@ class PlaywrightLabCwvFallback:
                     resp_obj = ev.get("response", {})
                     rec["status"] = resp_obj.get("status")
                     rec["mime"] = resp_obj.get("mimeType")
+                    raw_hdrs = resp_obj.get("headers") or {}
+                    if isinstance(raw_hdrs, dict):
+                        rec["headers"] = {str(k).lower(): str(v) for k, v in raw_hdrs.items()}
                     if ev.get("type"):
                         rec["type"] = str(ev.get("type")).lower()
 
@@ -667,13 +676,17 @@ class PlaywrightLabCwvFallback:
                     r_url = resp.url
                     r_status = resp.status
                     r_type = resp.request.resource_type if resp.request else "other"
-                    headers = resp.headers or {}
+                    headers = {str(k).lower(): str(v) for k, v in (resp.headers or {}).items()}
                     clen = headers.get("content-length")
                     response_meta[r_url] = {
                         "status": r_status,
                         "type": r_type,
                         "mime": headers.get("content-type", "").split(";")[0].strip(),
                         "content_length": int(clen) if (clen and str(clen).isdigit()) else None,
+                        "cache_control": headers.get("cache-control"),
+                        "expires": headers.get("expires"),
+                        "etag": headers.get("etag"),
+                        "last_modified": headers.get("last-modified"),
                     }
                     if r_status >= 400 and r_type != "document":
                         failed_resources.append(
@@ -909,6 +922,7 @@ class PlaywrightLabCwvFallback:
                 "document_transfer_bytes": doc_transfer_bytes,
                 "resource_count": len(assets),
                 "largest_assets": largest_assets,
+                "all_assets": assets,
                 "heavy_images_and_fonts": heavy_images_and_fonts,
                 "failed_resources": failed_resources,
                 "critical_asset_issues": critical_issues,
@@ -962,6 +976,7 @@ class PlaywrightLabCwvFallback:
                 rt_by_url[u] = r
 
         assets_by_url: Dict[str, LabAssetSummary] = {}
+        request_counts: Dict[str, int] = {}
         doc_transfer: Optional[int] = int(dom_doc_transfer) if dom_doc_transfer else None
         has_cdp_bytes = any((rec.get("encoded") or 0) > 0 for rec in cdp_requests.values())
 
@@ -973,8 +988,10 @@ class PlaywrightLabCwvFallback:
                 clean_u = sanitize_url_for_reporting(raw_u)
                 if not clean_u:
                     continue
+                request_counts[clean_u] = request_counts.get(clean_u, 0) + 1
                 rt = rt_by_url.get(raw_u, {})
                 meta = response_meta.get(raw_u, {})
+                cdp_hdrs = rec.get("headers") or {}
                 r_type = rec.get("type") or meta.get("type") or rt.get("initiatorType") or "other"
                 encoded_bytes = int(rec.get("encoded") or 0)
                 rt_transfer = int(rt.get("transferSize") or 0)
@@ -1007,9 +1024,20 @@ class PlaywrightLabCwvFallback:
                     status_code=rec.get("status") or meta.get("status"),
                     mime_type=rec.get("mime") or meta.get("mime"),
                     measurement_method=method,
+                    cache_control=cdp_hdrs.get("cache-control") or meta.get("cache_control"),
+                    expires=cdp_hdrs.get("expires") or meta.get("expires"),
+                    etag=cdp_hdrs.get("etag") or meta.get("etag"),
+                    last_modified=cdp_hdrs.get("last-modified") or meta.get("last_modified"),
+                    initiator_type=rec.get("initiator_type") or rt.get("initiatorType"),
+                    initiator_url=sanitize_url_for_reporting(rec["initiator_url"]) if rec.get("initiator_url") else None,
+                    render_blocking_status=rt.get("renderBlockingStatus"),
+                    request_count=request_counts[clean_u],
+                    is_critical=(r_type in _CRITICAL_RESOURCE_TYPES),
                 )
                 if clean_u not in assets_by_url or (transfer or 0) > (assets_by_url[clean_u].transfer_bytes or 0):
                     assets_by_url[clean_u] = summary
+                else:
+                    assets_by_url[clean_u].request_count = request_counts[clean_u]
         else:
             # Fallback to Resource Timing + Playwright response metadata when CDP is unavailable
             for r in rt_resources:
@@ -1017,6 +1045,7 @@ class PlaywrightLabCwvFallback:
                 clean_u = sanitize_url_for_reporting(raw_u)
                 if not clean_u:
                     continue
+                request_counts[clean_u] = request_counts.get(clean_u, 0) + 1
                 meta = response_meta.get(raw_u, {})
                 rt_transfer = int(r.get("transferSize") or 0)
                 clen = meta.get("content_length")
@@ -1042,6 +1071,14 @@ class PlaywrightLabCwvFallback:
                     status_code=meta.get("status"),
                     mime_type=meta.get("mime"),
                     measurement_method=method,
+                    cache_control=meta.get("cache_control"),
+                    expires=meta.get("expires"),
+                    etag=meta.get("etag"),
+                    last_modified=meta.get("last_modified"),
+                    initiator_type=r.get("initiatorType"),
+                    render_blocking_status=r.get("renderBlockingStatus"),
+                    request_count=request_counts[clean_u],
+                    is_critical=(r_type in _CRITICAL_RESOURCE_TYPES),
                 )
 
             if doc_transfer is None:

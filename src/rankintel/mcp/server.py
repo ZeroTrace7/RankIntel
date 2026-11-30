@@ -101,6 +101,16 @@ def rankintel_audit(
                 HreflangValidationAnalyzer.analyze_site(report.site_crawl)
             if getattr(report.site_crawl, "hreflang_intelligence", None):
                 report.unified_hreflang = report.site_crawl.hreflang_intelligence
+            if not getattr(report.site_crawl, "crawl_efficiency_intelligence", None):
+                from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
+                report.site_crawl.crawl_efficiency_intelligence = CrawlEfficiencyAnalyzer.analyze_site(report.site_crawl)
+            report.unified_crawl_efficiency = report.site_crawl.crawl_efficiency_intelligence
+            from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
+            report.site_crawl.asset_waste_intelligence = AssetWasteAnalyzer.analyze_site(
+                report.site_crawl,
+                root_performance=report.unified_performance,
+            )
+            report.unified_asset_waste = report.site_crawl.asset_waste_intelligence
         if report.site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
             from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
             GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, report.site_crawl)
@@ -256,6 +266,33 @@ def rankintel_audit(
             "findings_count": len(report.unified_hreflang.findings),
         } if getattr(report, "unified_hreflang", None) else None,
         "hreflang_validation": report.unified_hreflang.model_dump() if getattr(report, "unified_hreflang", None) else None,
+        "crawl_efficiency_summary": {
+            "status": report.unified_crawl_efficiency.status.value,
+            "scope": report.unified_crawl_efficiency.scope,
+            "completeness_status": report.unified_crawl_efficiency.completeness_status,
+            "pages_discovered": report.unified_crawl_efficiency.pages_discovered,
+            "pages_crawled": report.unified_crawl_efficiency.pages_crawled,
+            "duplicate_discovery_ratio": report.unified_crawl_efficiency.url_normalization.duplicate_discovery_ratio,
+            "max_observed_depth": report.unified_crawl_efficiency.depth_distribution.max_observed_depth,
+            "confirmed_orphans": len(report.unified_crawl_efficiency.orphan_evidence.confirmed_orphan_urls),
+            "potential_orphans_incomplete": len(report.unified_crawl_efficiency.orphan_evidence.potential_orphan_incomplete_crawl_urls),
+            "findings_count": len(report.unified_crawl_efficiency.findings),
+        } if getattr(report, "unified_crawl_efficiency", None) else None,
+        "crawl_efficiency_intelligence": report.unified_crawl_efficiency.model_dump() if getattr(report, "unified_crawl_efficiency", None) else None,
+        "asset_waste_summary": {
+            "status": report.unified_asset_waste.status.value,
+            "scope": report.unified_asset_waste.scope,
+            "measurement_source": report.unified_asset_waste.measurement_source,
+            "unique_resources_count": report.unified_asset_waste.unique_resources_count,
+            "total_requests_observed": report.unified_asset_waste.total_requests_observed,
+            "total_transfer_bytes": report.unified_asset_waste.total_transfer_bytes,
+            "total_encoded_body_bytes": report.unified_asset_waste.total_encoded_body_bytes,
+            "total_decoded_body_bytes": report.unified_asset_waste.total_decoded_body_bytes,
+            "failed_resources_count": report.unified_asset_waste.failed_resources_count,
+            "unused_resource_coverage_status": report.unified_asset_waste.unused_resource_coverage_status,
+            "findings_count": len(report.unified_asset_waste.findings),
+        } if getattr(report, "unified_asset_waste", None) else None,
+        "asset_waste_intelligence": report.unified_asset_waste.model_dump() if getattr(report, "unified_asset_waste", None) else None,
     }
 
 @mcp.tool

@@ -331,6 +331,139 @@ class MarkdownReporter:
                 lines.append("\n- **Hreflang Limitations:** " + "; ".join(hl.limitations))
             lines.append("")
 
+        # Crawl Efficiency Intelligence (Milestone 7)
+        ce = (
+            report.site_crawl.crawl_efficiency_intelligence
+            if (report.site_crawl and getattr(report.site_crawl, "crawl_efficiency_intelligence", None))
+            else getattr(report, "unified_crawl_efficiency", None)
+        )
+        if ce is not None:
+            lines.append("## 🕸️ CRAWL EFFICIENCY INTELLIGENCE")
+            lines.append(
+                f"- **Status:** `{ce.status.value}` | **Scope:** `{ce.scope}` | **Provenance:** `{ce.provenance}`"
+            )
+            lines.append(
+                f"- **Crawl Completeness:** `{ce.completeness_status}` | **Completion Rate:** `{ce.crawl_completion_rate:.1%}` "
+                f"({ce.pages_crawled}/{ce.pages_discovered} unique normalized URLs; {ce.pages_fetched_success} fetched OK, {ce.pages_blocked_or_unavailable} blocked/unavailable)"
+            )
+            un = ce.url_normalization
+            lines.append(
+                f"- **URL Discovery & Duplication:** {un.total_raw_discoveries} raw encounter(s) -> {un.total_unique_normalized_urls} unique URL(s) "
+                f"({un.duplicate_discovery_encounters} duplicate encounters, ratio `{un.duplicate_discovery_ratio:.1%}`)"
+            )
+            dd = ce.depth_distribution
+            lines.append(
+                f"- **Depth & Reachability:** Homepage depth=`{dd.homepage_depth}`, Max depth=`{dd.max_observed_depth}`, Avg depth=`{dd.average_depth}`, "
+                f"Internal reachable=`{dd.internal_link_reachable_count}`, Sitemap-only=`{dd.sitemap_only_count}`, Excessive (> {dd.excessive_depth_threshold})=`{len(dd.excessive_depth_urls)}`"
+            )
+            oe = ce.orphan_evidence
+            lines.append(
+                f"- **Orphan Classification (`crawl_complete={oe.crawl_complete}`):** Confirmed Orphans=`{len(oe.confirmed_orphan_urls)}`, "
+                f"Potential Orphans (Incomplete Crawl)=`{len(oe.potential_orphan_incomplete_crawl_urls)}`, Sitemap-Only=`{len(oe.sitemap_only_discovery_urls)}`"
+            )
+            lg_ev = ce.link_graph_evidence
+            lines.append(
+                f"- **Link Graph Quality:** Nodes=`{lg_ev.total_nodes}`, Unique Edges=`{lg_ev.total_unique_edges}`, "
+                f"Components=`{lg_ev.disconnected_components_count}`, Dead Ends=`{len(lg_ev.dead_end_urls)}`, "
+                f"Template Links=`{lg_ev.template_repeated_links_count}`, Contextual Links=`{lg_ev.contextual_links_count}`"
+            )
+            sr = ce.sitemap_reconciliation
+            lines.append(
+                f"- **Sitemap Reconciliation:** Available=`{sr.sitemap_available}`, Total Sitemap URLs=`{sr.total_sitemap_urls}`, "
+                f"Redirects=`{len(sr.sitemap_redirect_urls)}`, Noindex=`{len(sr.sitemap_noindex_urls)}`, "
+                f"Blocked/Error=`{len(sr.sitemap_blocked_or_unavailable_urls)}`, Missing Indexable=`{len(sr.indexable_crawled_missing_from_sitemap_urls)}`"
+            )
+            for fact in ce.facts:
+                lines.append(f"- **FACT:** {fact}")
+            for meas in ce.observed_measurements:
+                lines.append(f"- **OBSERVED MEASUREMENT:** {meas}")
+            for an in ce.analyses:
+                lines.append(f"- **ANALYSIS:** {an}")
+            for unk in ce.unknowns:
+                lines.append(f"- **UNKNOWN:** {unk}")
+            for unav in ce.unavailable_items:
+                lines.append(f"- **UNAVAILABLE:** {unav}")
+            for rec in ce.recommendations:
+                lines.append(f"- **RECOMMENDATION (Advisory):** {rec}")
+            if ce.findings:
+                lines.append("\n### 📋 Crawl Efficiency Findings")
+                for cf in ce.findings[:20]:
+                    icon = "🔴" if cf.severity == "HIGH" else ("🟡" if cf.severity == "MEDIUM" else "ℹ️")
+                    lines.append(
+                        f"- {icon} **[{cf.severity} | {cf.evidence_nature} | Confidence: {cf.confidence}] {cf.code}:** {cf.description}"
+                    )
+            if ce.limitations:
+                lines.append("\n- **Crawl Efficiency Limitations:** " + "; ".join(ce.limitations))
+            lines.append("")
+
+        # Asset Waste Intelligence (Milestone 7)
+        aw = (
+            report.site_crawl.asset_waste_intelligence
+            if (report.site_crawl and getattr(report.site_crawl, "asset_waste_intelligence", None))
+            else getattr(report, "unified_asset_waste", None)
+        )
+        if aw is not None:
+            lines.append("## 📦 ASSET WASTE INTELLIGENCE")
+            lines.append(
+                f"- **Status:** `{aw.status.value}` | **Scope:** `{aw.scope}` | **Source:** `{aw.measurement_source}` | **Provenance:** `{aw.provenance}`"
+            )
+            if aw.measurement_conditions:
+                lines.append(f"- **Measurement Conditions:** {aw.measurement_conditions}")
+            tr_str = f"{aw.total_transfer_bytes:,} bytes" if aw.total_transfer_bytes is not None else "UNAVAILABLE"
+            enc_str = f"{aw.total_encoded_body_bytes:,} bytes" if aw.total_encoded_body_bytes is not None else "UNAVAILABLE"
+            dec_str = f"{aw.total_decoded_body_bytes:,} bytes" if aw.total_decoded_body_bytes is not None else "UNAVAILABLE"
+            lines.append(
+                f"- **Payload Breakdown:** Wire Transfer=`{tr_str}` | Encoded Body=`{enc_str}` | Decoded Body=`{dec_str}` | "
+                f"Resources=`{aw.unique_resources_count}` ({aw.total_requests_observed} requests, {aw.failed_resources_count} failed)"
+            )
+            lines.append(f"- **Unused JS/CSS Coverage:** `{aw.unused_resource_coverage_status}`")
+            if aw.lcp_resource_url:
+                lcp_b = f"{aw.lcp_resource_bytes:,} bytes" if aw.lcp_resource_bytes is not None else "size unmeasured"
+                lines.append(f"- **LCP Resource Attribution:** `{aw.lcp_resource_url}` ({lcp_b})")
+            if aw.type_summaries:
+                lines.append("\n### 📊 Resource Category Breakdown")
+                lines.append("| Category | Requests | Unique URLs | Transfer Bytes | Encoded Body Bytes | Decoded Body Bytes | Failed |")
+                lines.append("|---|---:|---:|---:|---:|---:|---:|")
+                for cat, ts in aw.type_summaries.items():
+                    tb = f"{ts.total_transfer_bytes:,}" if ts.total_transfer_bytes is not None else "N/A"
+                    eb = f"{ts.total_encoded_body_bytes:,}" if ts.total_encoded_body_bytes is not None else "N/A"
+                    db = f"{ts.total_decoded_body_bytes:,}" if ts.total_decoded_body_bytes is not None else "N/A"
+                    lines.append(f"| `{cat}` | {ts.request_count} | {ts.unique_urls_count} | {tb} | {eb} | {db} | {ts.failed_count} |")
+            if aw.cross_page_summary:
+                cps = aw.cross_page_summary
+                lines.append("\n### 🔁 Cross-Page Asset Deduplication Summary")
+                lines.append(
+                    f"- **Routes Evaluated:** {cps.routes_evaluated} ({cps.routes_with_measured_bytes} with browser-measured bytes) | "
+                    f"**Shared Assets (>=2 routes):** {cps.shared_assets_count}"
+                )
+                if cps.unique_shared_download_bytes is not None:
+                    lines.append(f"- **Unique Shared Asset Bytes (Deduplicated 1x):** {cps.unique_shared_download_bytes:,} bytes")
+                if cps.theoretical_repeat_visit_cacheable_bytes is not None:
+                    lines.append(f"- **Theoretical Repeat-Visit Cacheable Reuse:** {cps.theoretical_repeat_visit_cacheable_bytes:,} bytes")
+                lines.append(f"- **Methodology Note:** {cps.savings_methodology_note}")
+            for fact in aw.facts:
+                lines.append(f"- **FACT:** {fact}")
+            for meas in aw.observed_measurements:
+                lines.append(f"- **OBSERVED MEASUREMENT:** {meas}")
+            for an in aw.analyses:
+                lines.append(f"- **ANALYSIS:** {an}")
+            for unk in aw.unknowns:
+                lines.append(f"- **UNKNOWN:** {unk}")
+            for unav in aw.unavailable_items:
+                lines.append(f"- **UNAVAILABLE:** {unav}")
+            for rec in aw.recommendations:
+                lines.append(f"- **RECOMMENDATION (Advisory):** {rec}")
+            if aw.findings:
+                lines.append("\n### 📋 Asset Waste Findings")
+                for af in aw.findings[:20]:
+                    icon = "🔴" if af.severity == "HIGH" else ("🟡" if af.severity == "MEDIUM" else "ℹ️")
+                    lines.append(
+                        f"- {icon} **[{af.severity} | {af.evidence_nature} | Confidence: {af.confidence}] {af.code}:** {af.description}"
+                    )
+            if aw.limitations:
+                lines.append("\n- **Asset Waste Limitations:** " + "; ".join(aw.limitations))
+            lines.append("")
+
         # Host Canonical, Redirect Chains, Staging Mirrors & GSC Scope (Milestone 3)
         hc = getattr(report, "unified_host_canonical", None)
         if hc is not None:
