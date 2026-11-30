@@ -26,6 +26,7 @@ from rankintel.engines.search_intent_engine import SearchIntentEngine
 from rankintel.engines.retrieval_readiness_engine import RetrievalReadinessEngine
 from rankintel.engines.answerability_engine import AnswerabilityEngine
 from rankintel.engines.claim_grounding_engine import ClaimGroundingEngine
+from rankintel.engines.schema_validator_engine import SchemaGraphValidatorEngine
 from rankintel.engines.multimodal_agent_engine import MultimodalAgentEngine
 from rankintel.engines.external_visibility_engine import ExternalVisibilityEngine
 from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
@@ -47,6 +48,8 @@ from rankintel.models.schema import (
     RetrievalReadinessEvidence,
     AnswerabilityEvidence,
     ClaimGroundingEvidence,
+    SchemaGraphValidationEvidence,
+    SchemaValidationStatus,
     MultimodalAgentIntelligence,
     ExternalVisibilityEvidence,
     ExternalVisibilityStatus,
@@ -82,6 +85,7 @@ class EvidenceCollector:
         self.retrieval_readiness_engine = RetrievalReadinessEngine()
         self.answerability_engine = AnswerabilityEngine()
         self.claim_grounding_engine = ClaimGroundingEngine()
+        self.schema_validator_engine = SchemaGraphValidatorEngine()
         self.multimodal_agent_engine = MultimodalAgentEngine()
         self.external_visibility_engine = ExternalVisibilityEngine(
             enable_external_visibility=enable_external_visibility,
@@ -731,6 +735,37 @@ class EvidenceCollector:
                 claim_grounding=ClaimGroundingEvidence(
                     url=url,
                     engine_source="claim_grounding_engine",
+                    facts=[f"Evaluation failed: {e}"],
+                ),
+            )
+
+        # 19b. Cross-Page / Single-Page Schema Graph Validator (Milestone 1) — Reuses already-fetched HTML (zero extra HTTP requests)
+        try:
+            schema_val_ev = self.schema_validator_engine.evaluate_page(
+                url=url,
+                raw_html=static_html or primary_html,
+                rendered_html=usable_rendered_dom,
+                on_page=on_page_data if 'on_page_data' in locals() else None,
+                content_ev=cnt_data if 'cnt_data' in locals() else None,
+                entity_ev=ent_data if 'ent_data' in locals() else None,
+                answerability_ev=answerability_ev if 'answerability_ev' in locals() else None,
+                schema_ev=schema_data if 'schema_data' in locals() else None,
+            )
+            results["schema_validator_engine"] = EngineResult(
+                engine_name="schema_validator_engine",
+                status="success" if schema_val_ev.status == SchemaValidationStatus.SUCCESS else schema_val_ev.status.value.lower(),
+                error_message=schema_val_ev.error_message,
+                schema_validation=schema_val_ev,
+            )
+        except Exception as e:
+            results["schema_validator_engine"] = EngineResult(
+                engine_name="schema_validator_engine",
+                status="error",
+                error_message=f"Schema validator engine failed: {e}",
+                schema_validation=SchemaGraphValidationEvidence(
+                    status=SchemaValidationStatus.ERROR,
+                    scope="single_page",
+                    error_message=f"Evaluation failed: {e}",
                     facts=[f"Evaluation failed: {e}"],
                 ),
             )

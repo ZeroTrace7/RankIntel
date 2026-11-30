@@ -312,6 +312,21 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             "site-wide claim grounding & entity consistency"
         )
 
+    if report.site_crawl and getattr(report.site_crawl, "schema_validation_intelligence", None):
+        svi = report.site_crawl.schema_validation_intelligence
+        table.add_row(
+            "Site Schema Graph Validation",
+            f"{svi.total_nodes} nodes, {len(svi.resolved_references)}/{svi.total_references} refs resolved ({len(svi.dangling_id_refs)} dangling, {len(svi.id_definition_conflicts)} conflicts)",
+            "cross-page @id integrity + profiles + DOM alignment"
+        )
+    elif getattr(report, "unified_schema_validation", None):
+        sv = report.unified_schema_validation
+        table.add_row(
+            "Schema Graph Validation",
+            f"{sv.total_nodes} nodes, {len(sv.resolved_references)}/{sv.total_references} refs resolved ({len(sv.dangling_id_refs)} dangling, {len(sv.unverified_external_refs)} unverified)",
+            "JSON-LD graph integrity + profiles + DOM alignment"
+        )
+
     if getattr(report, "unified_multimodal_agent", None):
         mma = report.unified_multimodal_agent
         table.add_row(

@@ -338,6 +338,14 @@ class IntelligenceSynthesizer:
             else None
         )
 
+        # 19b. Schema Graph Validation Reconciliation (Milestone 1)
+        schema_val_res = engine_results.get("schema_validator_engine")
+        unified_schema_validation = (
+            schema_val_res.schema_validation
+            if (schema_val_res and schema_val_res.schema_validation)
+            else None
+        )
+
         # 20. Multimodal & Agent Readiness Reconciliation (Phase 10.4)
         mma_res = engine_results.get("multimodal_agent_engine")
         unified_multimodal_agent = (
@@ -420,6 +428,7 @@ class IntelligenceSynthesizer:
             unified_retrieval_readiness=unified_retrieval_readiness,
             unified_answerability=unified_answerability,
             unified_claim_grounding=unified_claim_grounding,
+            unified_schema_validation=unified_schema_validation,
             unified_multimodal_agent=unified_multimodal_agent,
             unified_external_visibility=unified_external_visibility,
             cloud_intelligence=cloud_intelligence,

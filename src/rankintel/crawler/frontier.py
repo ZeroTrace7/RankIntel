@@ -483,6 +483,19 @@ class CrawlFrontier:
             )
 
         try:
+            from rankintel.engines.schema_validator_engine import SchemaGraphValidatorEngine
+            SchemaGraphValidatorEngine.evaluate_site(result)
+        except Exception as e:
+            from rankintel.models.schema import SchemaGraphValidationEvidence, SchemaValidationStatus
+            result.schema_validation_intelligence = SchemaGraphValidationEvidence(
+                status=SchemaValidationStatus.ERROR,
+                scope="site",
+                error_message=f"Schema graph validation failed during crawl aggregation: {e}",
+                facts=[f"Error during crawl aggregation: {e}"],
+                analyses=[f"SchemaGraphValidatorEngine encountered an error: {e}"],
+            )
+
+        try:
             from rankintel.engines.multimodal_agent_engine import MultimodalAgentEngine
             MultimodalAgentEngine.evaluate_site(result)
         except Exception as e:

@@ -451,6 +451,22 @@ class ProvenanceTagger:
                     confidence="high",
                 ))
 
+        # 20b. Schema Graph Validation findings (Milestone 1)
+        sv_res = engine_results.get("schema_validator_engine")
+        if sv_res and sv_res.schema_validation and sv_res.status == "success":
+            sv_ev = sv_res.schema_validation
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Schema Graph Validation ({sv_ev.scope}): {sv_ev.total_nodes} node(s), "
+                    f"{len(sv_ev.resolved_references)} resolved / {sv_ev.total_references} ref(s), "
+                    f"{len(sv_ev.dangling_id_refs)} dangling, {len(sv_ev.unverified_external_refs)} unverified external"
+                ),
+                source_file="application/ld+json & HTML DOM",
+                engine="schema_validator_engine",
+                evidence_snippet=f"Missing required: {len(sv_ev.missing_required_properties)}, ID conflicts: {len(sv_ev.id_definition_conflicts)}, FAQ DOM mismatches: {len(sv_ev.faq_schema_dom_mismatches)}",
+                confidence="high",
+            ))
+
         # 21. Multimodal & Agent Readiness Intelligence findings (Phase 10.4)
         mma_res = engine_results.get("multimodal_agent_engine")
         if mma_res and mma_res.multimodal_agent and mma_res.status == "success":

@@ -430,6 +430,28 @@ class MarkdownReporter:
                     for fact in cgi.facts:
                         lines.append(f"- **FACT:** {fact}")
 
+            if getattr(sc, "schema_validation_intelligence", None):
+                svi = sc.schema_validation_intelligence
+                lines.append("\n### 🕸️ Site-Wide Schema.org Graph & Reference Integrity (Milestone 1)")
+                lines.append(f"- **Validation Status:** `{svi.status.value}` (`{svi.ruleset_version}`)")
+                lines.append(f"- **Indexable Pages Evaluated:** {svi.total_pages_evaluated} ({len(svi.excluded_noindex_pages)} noindex excluded, {len(svi.excluded_error_pages)} error/non-200 excluded)")
+                lines.append(f"- **Graph Size:** {svi.total_nodes} node(s) across {len(svi.schema_type_counts)} schema type(s), {svi.total_references} `@id` reference(s)")
+                lines.append(f"  - **Resolved References:** {len(svi.resolved_references)}")
+                lines.append(f"  - **Dangling Internal References:** {len(svi.dangling_id_refs)}")
+                lines.append(f"  - **External / Unverified References:** {len(svi.unverified_external_refs)}")
+                lines.append(f"  - **Repeated `@id` Groups:** {len(svi.duplicate_node_definitions)} ({len(svi.id_definition_conflicts)} attribute conflict/variation item(s))")
+                lines.append(f"- **Property & Content Alignment Checks:** {len(svi.missing_required_properties)} missing required, {len(svi.missing_recommended_properties)} missing recommended, {len(svi.faq_schema_dom_mismatches)} FAQ-DOM mismatch(es), {len(svi.malformed_jsonld_errors)} malformed JSON-LD error(s)")
+                if svi.coverage_by_page_type:
+                    lines.append("\n#### Schema Coverage by Page Archetype:")
+                    lines.append("| Archetype | Pages | With Schema | With Service | Missing Expected Service |")
+                    lines.append("|---|---:|---:|---:|---:|")
+                    for arch, cov in sorted(svi.coverage_by_page_type.items()):
+                        lines.append(f"| `{arch}` | {cov.total_pages} | {cov.pages_with_schema} | {cov.pages_with_service_schema} | {cov.pages_missing_expected_service_schema} |")
+                if svi.facts:
+                    lines.append("\n#### Site-Wide Schema Graph Observations:")
+                    for fact in svi.facts:
+                        lines.append(f"- **FACT:** {fact}")
+
             if getattr(sc, "multimodal_agent_intelligence", None):
                 mmi = sc.multimodal_agent_intelligence
                 lines.append("\n### 👁️ Site-Wide Multimodal & Agent Readiness Scope")
@@ -720,6 +742,22 @@ class MarkdownReporter:
                 for fact in cg.facts:
                     lines.append(f"- {fact}")
                 lines.append("")
+
+        # Cross-Page / Page Schema Graph & Reference Validation (Milestone 1)
+        if getattr(report, "unified_schema_validation", None):
+            sv = report.unified_schema_validation
+            lines.append("## 🕸️ SCHEMA.ORG GRAPH & REFERENCE VALIDATION")
+            lines.append("*(Deterministic validation of JSON-LD graph structure, cross-page `@id` references, properties, geography/dates, and visible alignment. Google Rich Result eligibility notices are tracked separately from Schema.org structural validity.)*\n")
+            lines.append(f"- **Status:** `{sv.status.value}` (`{sv.scope}` | `{sv.ruleset_version}`)")
+            lines.append(f"- **Declared Nodes:** {sv.total_nodes} | **References:** {sv.total_references} ({len(sv.resolved_references)} resolved, {len(sv.dangling_id_refs)} dangling internal, {len(sv.unverified_external_refs)} unverified external/single-page)")
+            lines.append(f"- **Structural Findings:** {len(sv.missing_required_properties)} missing required, {len(sv.missing_recommended_properties)} missing recommended, {len(sv.id_definition_conflicts)} `@id` conflict/variation(s), {len(sv.faq_schema_dom_mismatches)} FAQ-DOM mismatch(es), {len(sv.geo_date_findings)} geo/date note(s)")
+            if sv.google_rich_result_notices:
+                lines.append(f"- **Google Structured-Data Boundary Notices ({sv.google_rich_result_notices[0].rule_set_version}):** {len(sv.google_rich_result_notices)} notice(s) across {len({n.schema_type for n in sv.google_rich_result_notices})} type(s)")
+            if sv.facts:
+                lines.append("")
+                for fact in sv.facts:
+                    lines.append(f"- **FACT:** {fact}")
+            lines.append("")
 
         # Multimodal & Agent Readiness Intelligence (Phase 10.4)
         if getattr(report, "unified_multimodal_agent", None):

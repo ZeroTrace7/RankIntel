@@ -785,6 +785,7 @@ class CrawlRecord(BaseModel):
     retrieval_readiness: Optional[RetrievalReadinessEvidence] = None
     answerability: Optional[AnswerabilityEvidence] = None
     claim_grounding: Optional[ClaimGroundingEvidence] = None
+    schema_validation: Optional[SchemaGraphValidationEvidence] = None
     multimodal_agent: Optional[MultimodalAgentIntelligence] = None
 
 
@@ -2145,6 +2146,157 @@ class SiteExternalVisibilityIntelligence(BaseModel):
     analyses: List[str] = Field(default_factory=list)
 
 
+# ==============================================================================
+# Milestone 1 — Cross-Page Schema.org Integrity & Knowledge-Graph Validation
+# ==============================================================================
+
+class SchemaValidationStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    UNAVAILABLE = "UNAVAILABLE"
+    ERROR = "ERROR"
+
+
+class SchemaValidationSeverity(str, Enum):
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    WARNING = "WARNING"
+    INFO = "INFO"
+
+
+class SchemaReferenceResolutionStatus(str, Enum):
+    RESOLVED = "RESOLVED"
+    DANGLING_INTERNAL_REF = "DANGLING_INTERNAL_REF"
+    EXTERNAL_REF_UNVERIFIED = "EXTERNAL_REF_UNVERIFIED"
+    EXTERNAL_REF_UNVERIFIED_IN_SINGLE_PAGE = "EXTERNAL_REF_UNVERIFIED_IN_SINGLE_PAGE"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class SchemaNodeRecord(BaseModel):
+    node_id: Optional[str] = None
+    original_id: Optional[str] = None
+    schema_types: List[str] = Field(default_factory=list)
+    source_url: str
+    canonical_url: Optional[str] = None
+    property_path: str = "$"
+    evidence_source: str = "json_ld_static"
+    name: Optional[str] = None
+    summary_properties: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SchemaReferenceRecord(BaseModel):
+    source_url: str
+    source_node_id: Optional[str] = None
+    schema_type: str = ""
+    property_path: str
+    original_ref: str
+    resolved_ref: str
+    target_types: List[str] = Field(default_factory=list)
+    resolution_status: SchemaReferenceResolutionStatus
+    evidence_source: str = "json_ld_static"
+    note: str = ""
+
+
+class SchemaValidationFinding(BaseModel):
+    finding_id: str
+    rule_id: str
+    dimension: str  # SCHEMA_ORG_STRUCTURE | SCHEMA_GRAPH_INTEGRITY | ENTITY_CONSISTENCY | GEO_DATE_VALIDATION | VISIBLE_ALIGNMENT
+    severity: SchemaValidationSeverity
+    url: str
+    schema_type: str = ""
+    property_path: str = "$"
+    node_id: Optional[str] = None
+    message: str
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+    provenance: str = "schema_validator_engine"
+
+
+class SchemaIdConflictFinding(BaseModel):
+    resolved_id: str
+    schema_types: List[str] = Field(default_factory=list)
+    schema_type: str = ""
+    property_path: str = ""
+    attribute_name: str
+    severity: SchemaValidationSeverity
+    classification: str  # GENUINE_CONFLICT | PARTIAL_AGREEMENT | FORMATTING_VARIATION | MISSING_EVIDENCE
+    distinct_values: List[Dict[str, str]] = Field(default_factory=list)
+    affected_urls: List[str] = Field(default_factory=list)
+    url: str = ""
+    message: str
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+    provenance: str = "schema_validator_engine"
+
+
+class FaqDomMismatchFinding(BaseModel):
+    url: str
+    schema_type: str = "FAQPage"
+    property_path: str = "mainEntity"
+    mismatch_type: str  # MISSING_VISIBLE_QUESTIONS | UNMARKED_VISIBLE_FAQ | QUESTION_COUNT_MISMATCH | ANSWER_TEXT_MISMATCH
+    severity: SchemaValidationSeverity
+    schema_questions_count: int = 0
+    visible_questions_count: int = 0
+    unmatched_schema_questions: List[str] = Field(default_factory=list)
+    unmatched_visible_questions: List[str] = Field(default_factory=list)
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+    provenance: str = "schema_validator_engine"
+
+
+class PageTypeSchemaCoverage(BaseModel):
+    page_archetype: str
+    total_pages: int = 0
+    pages_with_schema: int = 0
+    pages_with_service_schema: int = 0
+    pages_missing_expected_service_schema: int = 0
+    schema_types_observed: Dict[str, int] = Field(default_factory=dict)
+    missing_expected_service_urls: List[str] = Field(default_factory=list)
+    urls: List[str] = Field(default_factory=list)
+
+
+class GoogleRichResultNotice(BaseModel):
+    rule_set_version: str = "google-structured-data-2026-11"
+    url: str
+    schema_type: str
+    eligibility_status: str  # ELIGIBLE | ELIGIBLE_WITH_WARNINGS | RESTRICTED_OR_DEPRECATED | MISSING_RECOMMENDED_FOR_RICH_RESULT | NOT_APPLICABLE_FOR_RICH_RESULT
+    severity: SchemaValidationSeverity = SchemaValidationSeverity.INFO
+    property_path: str = "$"
+    message: str
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+    provenance: str = "schema_validator_engine"
+
+
+class SchemaGraphValidationEvidence(BaseModel):
+    status: SchemaValidationStatus = SchemaValidationStatus.SUCCESS
+    scope: str = "site"  # "site" | "single_page"
+    ruleset_version: str = "schemaorg-graph-v1+google-sd-2026-11"
+    error_message: Optional[str] = None
+    total_pages_evaluated: int = 0
+    excluded_noindex_pages: List[str] = Field(default_factory=list)
+    excluded_error_pages: List[str] = Field(default_factory=list)
+    malformed_jsonld_errors: List[SchemaValidationFinding] = Field(default_factory=list)
+    total_nodes: int = 0
+    total_references: int = 0
+    resolved_references: List[SchemaReferenceRecord] = Field(default_factory=list)
+    dangling_id_refs: List[SchemaReferenceRecord] = Field(default_factory=list)
+    unverified_external_refs: List[SchemaReferenceRecord] = Field(default_factory=list)
+    indeterminate_refs: List[SchemaReferenceRecord] = Field(default_factory=list)
+    duplicate_node_definitions: List[Dict[str, Any]] = Field(default_factory=list)
+    id_definition_conflicts: List[SchemaIdConflictFinding] = Field(default_factory=list)
+    missing_required_properties: List[SchemaValidationFinding] = Field(default_factory=list)
+    missing_recommended_properties: List[SchemaValidationFinding] = Field(default_factory=list)
+    faq_schema_dom_mismatches: List[FaqDomMismatchFinding] = Field(default_factory=list)
+    geo_date_findings: List[SchemaValidationFinding] = Field(default_factory=list)
+    visible_alignment_findings: List[SchemaValidationFinding] = Field(default_factory=list)
+    google_rich_result_notices: List[GoogleRichResultNotice] = Field(default_factory=list)
+    coverage_by_page_type: Dict[str, PageTypeSchemaCoverage] = Field(default_factory=dict)
+    schema_type_counts: Dict[str, int] = Field(default_factory=dict)
+    nodes: List[SchemaNodeRecord] = Field(default_factory=list)
+    provenance: str = "schema_validator_engine"
+    facts: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+
+
 class SiteCrawlResult(BaseModel):
     """Aggregated multi-page crawl intelligence."""
     completeness_status: str = "CRAWL_COMPLETE"
@@ -2194,6 +2346,7 @@ class SiteCrawlResult(BaseModel):
     retrieval_readiness_intelligence: Optional[SiteRetrievalReadinessIntelligence] = None
     answerability_intelligence: Optional[SiteAnswerabilityIntelligence] = None
     claim_grounding_intelligence: Optional[SiteClaimGroundingIntelligence] = None
+    schema_validation_intelligence: Optional[SchemaGraphValidationEvidence] = None
     multimodal_agent_intelligence: Optional[SiteMultimodalAgentIntelligence] = None
     external_visibility_intelligence: Optional[SiteExternalVisibilityIntelligence] = None
 
@@ -2224,6 +2377,7 @@ class EngineResult(BaseModel):
     retrieval_readiness: Optional[RetrievalReadinessEvidence] = None
     answerability: Optional[AnswerabilityEvidence] = None
     claim_grounding: Optional[ClaimGroundingEvidence] = None
+    schema_validation: Optional[SchemaGraphValidationEvidence] = None
     multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     external_visibility: Optional[ExternalVisibilityEvidence] = None
 
@@ -2350,6 +2504,7 @@ class SynthesisReport(BaseModel):
     unified_retrieval_readiness: Optional[RetrievalReadinessEvidence] = None
     unified_answerability: Optional[AnswerabilityEvidence] = None
     unified_claim_grounding: Optional[ClaimGroundingEvidence] = None
+    unified_schema_validation: Optional[SchemaGraphValidationEvidence] = None
     unified_multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     unified_external_visibility: Optional[ExternalVisibilityEvidence] = None
 
