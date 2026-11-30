@@ -31,6 +31,9 @@ from rankintel.models.schema import (
     PageIntentEvidence,
     PageCannibalizationEvidence,
     RetrievalReadinessEvidence,
+    HostCanonicalMatrixEvidence,
+    HostCanonicalStatus,
+    HostCanonicalFinding,
     SecurityStatus,
     WcagStatus,
     SecuritySeverity,
@@ -51,7 +54,7 @@ class IntelligenceSynthesizer:
     def __init__(self):
         self.conflict_detector = ConflictDetector()
 
-    def synthesize(self, url: str, engine_results: Dict[str, EngineResult], external_intelligence: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: Optional[List[str]] = None) -> SynthesisReport:
+    def synthesize(self, url: str, engine_results: Dict[str, EngineResult], external_intelligence: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: Optional[List[str]] = None, gsc_scope_property: Optional[str] = None) -> SynthesisReport:
         if not url.startswith("http://") and not url.startswith("https://"):
             url = "https://" + url
         parsed = urlparse(url)
@@ -362,6 +365,69 @@ class IntelligenceSynthesizer:
             else None
         )
 
+        # 22. Host Canonical & Staging Mirror Integrity (Milestone 3)
+        hc_res = engine_results.get("host_canonical_analyzer")
+        unified_host_canonical = (
+            hc_res.host_canonical
+            if (hc_res and hc_res.host_canonical)
+            else None
+        )
+        effective_scope_prop = gsc_scope_property or gsc_property
+        if unified_host_canonical is None and effective_scope_prop:
+            from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
+            observed_canon = unified_on_page.canonical_url or url
+            gsc_scope = HostCanonicalAndMirrorAnalyzer.evaluate_gsc_property_scope(
+                effective_scope_prop, observed_canon
+            )
+            hc_findings: List[HostCanonicalFinding] = []
+            if gsc_scope and gsc_scope.gsc_host_mismatch:
+                hc_findings.append(
+                    HostCanonicalFinding(
+                        finding_id="FINDING-GSC-PROPERTY-HOST-MISMATCH",
+                        code="PROPERTY_HOST_MISMATCH",
+                        severity="HIGH",
+                        title="Google Search Console property scope mismatches observed canonical host",
+                        description="; ".join(gsc_scope.mismatch_reasons),
+                        source_url=gsc_scope.configured_property,
+                        affected_host=gsc_scope.observed_canonical_host or domain,
+                        observed_status=gsc_scope.scope_status,
+                        comparison_basis=f"configured={gsc_scope.configured_property} vs canonical={observed_canon}",
+                    )
+                )
+            unified_host_canonical = HostCanonicalMatrixEvidence(
+                status=HostCanonicalStatus.SUCCESS,
+                target_url=url,
+                canonical_host=gsc_scope.observed_canonical_host if gsc_scope else domain,
+                canonical_url=observed_canon,
+                http_requests_made=0,
+                gsc_property_scope=gsc_scope,
+                gsc_host_mismatch=bool(gsc_scope and gsc_scope.gsc_host_mismatch),
+                findings=hc_findings,
+                limitations=[gsc_scope.ownership_verification_note] if gsc_scope else [],
+            )
+        elif unified_host_canonical is not None and effective_scope_prop and unified_host_canonical.gsc_property_scope is None:
+            from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
+            observed_canon = unified_host_canonical.canonical_url or unified_on_page.canonical_url or url
+            gsc_scope = HostCanonicalAndMirrorAnalyzer.evaluate_gsc_property_scope(
+                effective_scope_prop, observed_canon
+            )
+            unified_host_canonical.gsc_property_scope = gsc_scope
+            unified_host_canonical.gsc_host_mismatch = bool(gsc_scope and gsc_scope.gsc_host_mismatch)
+            if gsc_scope and gsc_scope.gsc_host_mismatch:
+                unified_host_canonical.findings.append(
+                    HostCanonicalFinding(
+                        finding_id="FINDING-GSC-PROPERTY-HOST-MISMATCH",
+                        code="PROPERTY_HOST_MISMATCH",
+                        severity="HIGH",
+                        title="Google Search Console property scope mismatches observed canonical host",
+                        description="; ".join(gsc_scope.mismatch_reasons),
+                        source_url=gsc_scope.configured_property,
+                        affected_host=gsc_scope.observed_canonical_host or domain,
+                        observed_status=gsc_scope.scope_status,
+                        comparison_basis=f"configured={gsc_scope.configured_property} vs canonical={observed_canon}",
+                    )
+                )
+
         # Build Prioritized Actions
         actions = self._build_prioritized_actions(
             unified_on_page,
@@ -377,6 +443,7 @@ class IntelligenceSynthesizer:
             content=unified_content,
             entity=unified_entity,
             internal_link=unified_internal_link,
+            host_canonical=unified_host_canonical,
         )
 
         # Generate Production Fixes — only when genuinely needed
@@ -431,6 +498,7 @@ class IntelligenceSynthesizer:
             unified_schema_validation=unified_schema_validation,
             unified_multimodal_agent=unified_multimodal_agent,
             unified_external_visibility=unified_external_visibility,
+            unified_host_canonical=unified_host_canonical,
             cloud_intelligence=cloud_intelligence,
             fixes=fixes
         )
@@ -507,6 +575,7 @@ class IntelligenceSynthesizer:
         content: Optional[ContentEvidence] = None,
         entity: Optional[EntityEvidence] = None,
         internal_link: Optional[InternalLinkEvidence] = None,
+        host_canonical: Optional[HostCanonicalMatrixEvidence] = None,
     ) -> List[PrioritizedAction]:
         actions: List[PrioritizedAction] = []
 
@@ -727,5 +796,17 @@ class IntelligenceSynthesizer:
                     rationale="Generic anchor usage was observed across multiple internal links. Review whether important navigation links can incorporate more descriptive, topic-specific anchor text.",
                     engine_confidence="HIGH (Deterministic anchor pattern matching)"
                 ))
+
+        # Host Canonical & Staging Mirror deterministic findings (CRITICAL / HIGH / MEDIUM only)
+        if host_canonical and host_canonical.findings:
+            for hcf in host_canonical.findings:
+                if hcf.severity in ("CRITICAL", "HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=hcf.severity,
+                        title=hcf.title,
+                        finding=hcf.description,
+                        rationale=f"Cross-host canonical/mirror integrity signal ({hcf.code}; basis: {hcf.comparison_basis}).",
+                        engine_confidence="HIGH (Deterministic HTTP & HTML canonical inspection)"
+                    ))
 
         return actions

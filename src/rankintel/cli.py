@@ -50,7 +50,9 @@ def main():
 @click.option("--gsc-data-state", default="final", help="GSC data state ('final' or 'all')")
 @click.option("--gsc-dimensions", default="query,page", help="Comma-separated GSC dimensions")
 @click.option("--no-browser", is_flag=True, default=False, help="Disable headless browser rendering and Playwright lab fallback")
-def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", no_browser: bool = False):
+@click.option("--check-host-variants", is_flag=True, default=False, help="Inspect http/https x apex/www host canonical convergence and redirect chains")
+@click.option("--staging-mirror", multiple=True, help="Explicit staging mirror URL(s) to compare against production canonical")
+def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", no_browser: bool = False, check_host_variants: bool = False, staging_mirror: tuple = ()):
     """Run full multi-engine SEO, GEO, browser, and performance triangulation audit."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -65,11 +67,15 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
 
     # Phase 1: Collect Evidence
     providers_list = [p.strip() for p in external_providers.split(",")] if external_providers else None
+    staging_list = [item.strip() for raw in staging_mirror for item in str(raw).split(",") if item.strip()]
     with console.status("[bold green]Executing multi-engine audit pass...[/bold green]", spinner="dots"):
         collector = EvidenceCollector(
             enable_external_visibility=external_ai,
             external_providers=providers_list,
             no_browser=no_browser,
+            check_host_variants=check_host_variants,
+            staging_mirrors=staging_list,
+            gsc_property=gsc_property,
         )
         engine_results = collector.collect(url)
 
@@ -85,6 +91,8 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
                 "gsc_data_state": gsc_data_state,
                 "gsc_dimensions": [d.strip() for d in gsc_dimensions.split(",")] if gsc_dimensions else None
             }
+        elif gsc_property:
+            gsc_kwargs = {"gsc_scope_property": gsc_property}
         report = synthesizer.synthesize(url, engine_results, external_intelligence=external_intelligence, **gsc_kwargs)
 
     # Optional: Deep Multi-Page Crawling
@@ -378,6 +386,14 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             "Site External AI Visibility",
             f"{sevi.total_observations_completed}/{sevi.total_queries_planned} queries ({sevi.total_target_citations} cited, {sevi.total_target_domain_mentions} mentions)",
             "site-wide controlled provider observations"
+        )
+
+    if getattr(report, "unified_host_canonical", None):
+        hc = report.unified_host_canonical
+        table.add_row(
+            "Host Canonical & Mirrors",
+            f"{hc.status.value} ({len(hc.variant_chains)} variants, {len(hc.staging_mirror_results)} mirrors, {len(hc.canonical_conflicts)} conflicts)",
+            f"canonical={hc.canonical_host or 'N/A'}" + (f" | GSC={hc.gsc_property_scope.scope_status}" if hc.gsc_property_scope else "")
         )
 
     console.print(table)

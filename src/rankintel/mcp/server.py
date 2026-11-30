@@ -3,7 +3,7 @@ RankIntel FastMCP Server — Exposes multi-engine SEO, GEO, and competitive inte
 Can be invoked by Claude, Cursor, Antigravity, or any standard MCP client.
 """
 from __future__ import annotations
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 try:
     from fastmcp import FastMCP
 except ImportError:
@@ -37,12 +37,15 @@ def rankintel_audit(
     external_providers: Optional[str] = None,
     gsc_property: Optional[str] = None,
     no_browser: bool = False,
+    check_host_variants: bool = False,
+    staging_mirrors: Optional[List[str]] = None,
+    gsc_scope_only: bool = True,
 ) -> Dict[str, Any]:
     """
     Run full multi-engine SEO, GEO citability, Trust Stack, and CWV performance audit on a URL.
     Optionally crawls internal site pages for site-wide issues.
     Optionally enables controlled external AI visibility observations via external_ai=True.
-    Optionally enriches with first-party GSC data via gsc_property.
+    Optionally validates cross-host canonical variants, explicit staging mirrors, and offline GSC property scope.
     """
     if not url.startswith("http"):
         url = "https://" + url
@@ -53,6 +56,9 @@ def rankintel_audit(
         enable_external_visibility=external_ai,
         external_providers=providers_list,
         no_browser=no_browser,
+        check_host_variants=check_host_variants,
+        staging_mirrors=staging_mirrors,
+        gsc_property=gsc_property,
     )
     results = collector.collect(
         url,
@@ -61,7 +67,13 @@ def rankintel_audit(
     )
 
     synthesizer = IntelligenceSynthesizer()
-    report = synthesizer.synthesize(url, results, gsc_property=gsc_property)
+    synth_kwargs: Dict[str, Any] = {}
+    if gsc_property:
+        if gsc_scope_only:
+            synth_kwargs["gsc_scope_property"] = gsc_property
+        else:
+            synth_kwargs["gsc_property"] = gsc_property
+    report = synthesizer.synthesize(url, results, **synth_kwargs)
 
     if deep_crawl:
         report.site_crawl = collector.seo_engine.crawl_site(url, max_pages=max_pages)
@@ -171,6 +183,10 @@ def rankintel_audit(
         "external_observations_sample": [o.model_dump() for o in report.unified_external_visibility.observations[:3]] if report.unified_external_visibility else [],
         "remediation_records": [r.model_dump() for r in getattr(report, "remediation_records", [])],
         "search_console_intelligence": report.search_console_intelligence.model_dump() if getattr(report, "search_console_intelligence", None) else None,
+        "host_canonical_matrix": report.unified_host_canonical.model_dump() if getattr(report, "unified_host_canonical", None) else None,
+        "host_canonical_status": report.unified_host_canonical.status.value if getattr(report, "unified_host_canonical", None) else None,
+        "host_canonical_gsc_mismatch": report.unified_host_canonical.gsc_host_mismatch if getattr(report, "unified_host_canonical", None) else False,
+        "host_canonical_indexable_mirrors": report.unified_host_canonical.indexable_mirror_hosts if getattr(report, "unified_host_canonical", None) else [],
     }
 
 @mcp.tool

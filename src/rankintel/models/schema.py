@@ -2468,6 +2468,160 @@ class SiteCrawlResult(BaseModel):
     external_visibility_intelligence: Optional[SiteExternalVisibilityIntelligence] = None
 
 
+class HostCanonicalStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+    BLOCKED = "BLOCKED"
+    ERROR = "ERROR"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+
+
+class StagingMirrorClassification(str, Enum):
+    REDIRECTED_TO_PRODUCTION = "REDIRECTED_TO_PRODUCTION"
+    SAME_CONTENT_NOINDEX = "SAME_CONTENT_NOINDEX"
+    SAME_CONTENT_CANONICAL_TO_PRODUCTION = "SAME_CONTENT_CANONICAL_TO_PRODUCTION"
+    SAME_CONTENT_SELF_CANONICAL_INDEXABLE = "SAME_CONTENT_SELF_CANONICAL_INDEXABLE"
+    DIFFERENT_CONTENT_PREVIEW = "DIFFERENT_CONTENT_PREVIEW"
+    BLOCKED_OR_UNAVAILABLE = "BLOCKED_OR_UNAVAILABLE"
+    UNABLE_TO_CLASSIFY = "UNABLE_TO_CLASSIFY"
+
+
+class HostVariantHop(BaseModel):
+    hop_index: int
+    url: str
+    status_code: int
+    location_raw: Optional[str] = None
+    location_resolved: Optional[str] = None
+    protocol_transition: Optional[str] = None
+    host_transition: Optional[str] = None
+    latency_ms: Optional[float] = None
+
+
+class HostVariantChainResult(BaseModel):
+    variant_label: str = ""
+    initial_url: str
+    initial_scheme: str = ""
+    initial_host: str = ""
+    hops: List[HostVariantHop] = Field(default_factory=list)
+    total_hops: int = 0
+    final_url: Optional[str] = None
+    final_scheme: Optional[str] = None
+    final_host: Optional[str] = None
+    final_status_code: Optional[int] = None
+    protocol_transitions: List[str] = Field(default_factory=list)
+    host_transitions: List[str] = Field(default_factory=list)
+    has_loop: bool = False
+    redirect_status: str = "RESOLVED"  # RESOLVED, MULTI_HOP, LOOP, MISSING_LOCATION, INVALID_LOCATION, UNEXPECTED_EXTERNAL_REDIRECT, EXCEEDED_MAX_HOPS, SSRF_BLOCKED, WAF_BLOCKED, TIMEOUT, TLS_ERROR, ERROR, UNAVAILABLE
+    waf_blocked: bool = False
+    waf_provider: Optional[str] = None
+    error_message: Optional[str] = None
+    # HTML / SEO Signals on terminal response
+    canonical_url: Optional[str] = None
+    canonical_host: Optional[str] = None
+    canonical_signal: Optional[str] = None
+    meta_robots_directives: List[str] = Field(default_factory=list)
+    x_robots_tag_directives: List[str] = Field(default_factory=list)
+    effective_noindex: Optional[bool] = None
+    indexability_status: Optional[str] = None
+    title: Optional[str] = None
+    h1: Optional[str] = None
+    etag: Optional[str] = None
+    content_length: Optional[int] = None
+    raw_body_sha256: Optional[str] = None
+    normalized_text_sha256: Optional[str] = None
+    simhash: Optional[str] = None
+    word_count: int = 0
+    sitemap_canonical_references: List[str] = Field(default_factory=list)
+
+
+class ContentComparisonEvidence(BaseModel):
+    production_url: str
+    mirror_url: str
+    comparison_method: str = "multi_signal_normalized_text_and_structure"
+    raw_body_hash_match: bool = False
+    normalized_text_hash_match: bool = False
+    shingle_jaccard_similarity: float = 0.0
+    simhash_hamming_distance: int = 64
+    title_match: bool = False
+    h1_match: bool = False
+    etag_match: bool = False
+    production_word_count: int = 0
+    mirror_word_count: int = 0
+    substantially_identical: bool = False
+    signals_agreed: List[str] = Field(default_factory=list)
+    signals_diverged: List[str] = Field(default_factory=list)
+    uncertainty_notes: List[str] = Field(default_factory=list)
+
+
+class StagingMirrorResult(BaseModel):
+    mirror_url: str
+    mirror_host: str = ""
+    status: HostCanonicalStatus = HostCanonicalStatus.UNAVAILABLE
+    classification: StagingMirrorClassification = StagingMirrorClassification.UNABLE_TO_CLASSIFY
+    chain: Optional[HostVariantChainResult] = None
+    robots_txt_fetched: Optional[bool] = None
+    robots_txt_disallows_crawl: Optional[bool] = None
+    meta_robots_directives: List[str] = Field(default_factory=list)
+    x_robots_tag_directives: List[str] = Field(default_factory=list)
+    effective_noindex: Optional[bool] = None
+    noindex_inspection_note: str = ""
+    sitemap_references: List[str] = Field(default_factory=list)
+    content_comparison: Optional[ContentComparisonEvidence] = None
+    limitations: List[str] = Field(default_factory=list)
+
+
+class GscPropertyScopeResult(BaseModel):
+    configured_property: str
+    property_type: str  # URL_PREFIX, DOMAIN_PROPERTY, INVALID
+    property_scheme: Optional[str] = None
+    property_host: Optional[str] = None
+    property_path: Optional[str] = None
+    observed_canonical_url: Optional[str] = None
+    observed_canonical_host: Optional[str] = None
+    scope_status: str = "INSUFFICIENT_EVIDENCE"  # MATCH, PROPERTY_HOST_MISMATCH, INSUFFICIENT_EVIDENCE, INVALID_PROPERTY
+    gsc_host_mismatch: bool = False
+    mismatch_reasons: List[str] = Field(default_factory=list)
+    ownership_verification_note: str = "String scope validation checks configuration consistency only; it does not verify Google Search Console ownership or initiate OAuth/API calls."
+
+
+class HostCanonicalFinding(BaseModel):
+    finding_id: str
+    code: str
+    severity: str  # CRITICAL, HIGH, MEDIUM, LOW, INFO
+    title: str
+    description: str
+    source_url: str
+    affected_host: str
+    observed_status: str
+    comparison_basis: str
+    provenance: str = "host_canonical_analyzer"
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+
+
+class HostCanonicalMatrixEvidence(BaseModel):
+    status: HostCanonicalStatus = HostCanonicalStatus.INSUFFICIENT_EVIDENCE
+    provenance: str = "HOST_CANONICAL_AND_MIRROR_ANALYZER"
+    target_url: str = ""
+    canonical_host: Optional[str] = None
+    canonical_url: Optional[str] = None
+    http_requests_made: int = 0
+    variant_chains: List[HostVariantChainResult] = Field(default_factory=list)
+    redirect_hop_counts: Dict[str, int] = Field(default_factory=dict)
+    redirect_loops: List[str] = Field(default_factory=list)
+    alternate_host_results: List[HostVariantChainResult] = Field(default_factory=list)
+    staging_mirror_results: List[StagingMirrorResult] = Field(default_factory=list)
+    indexable_mirror_hosts: List[str] = Field(default_factory=list)
+    content_comparison: List[ContentComparisonEvidence] = Field(default_factory=list)
+    robots_directive_evidence: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    canonical_conflicts: List[str] = Field(default_factory=list)
+    sitemap_canonical_references: List[str] = Field(default_factory=list)
+    gsc_property_scope: Optional[GscPropertyScopeResult] = None
+    gsc_host_mismatch: bool = False
+    findings: List[HostCanonicalFinding] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -2497,6 +2651,7 @@ class EngineResult(BaseModel):
     schema_validation: Optional[SchemaGraphValidationEvidence] = None
     multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     external_visibility: Optional[ExternalVisibilityEvidence] = None
+    host_canonical: Optional[HostCanonicalMatrixEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -2624,6 +2779,7 @@ class SynthesisReport(BaseModel):
     unified_schema_validation: Optional[SchemaGraphValidationEvidence] = None
     unified_multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     unified_external_visibility: Optional[ExternalVisibilityEvidence] = None
+    unified_host_canonical: Optional[HostCanonicalMatrixEvidence] = None
 
     site_crawl: Optional[SiteCrawlResult] = None
     

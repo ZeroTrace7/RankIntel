@@ -192,6 +192,15 @@ from rankintel.models.schema import (
     ExternalAIObservation,
     ExternalVisibilityEvidence,
     SiteExternalVisibilityIntelligence,
+    HostCanonicalStatus,
+    StagingMirrorClassification,
+    HostVariantHop,
+    HostVariantChainResult,
+    ContentComparisonEvidence,
+    StagingMirrorResult,
+    GscPropertyScopeResult,
+    HostCanonicalFinding,
+    HostCanonicalMatrixEvidence,
 )
 
 __all__ = [
@@ -385,4 +394,13 @@ __all__ = [
     "ExternalAIObservation",
     "ExternalVisibilityEvidence",
     "SiteExternalVisibilityIntelligence",
+    "HostCanonicalStatus",
+    "StagingMirrorClassification",
+    "HostVariantHop",
+    "HostVariantChainResult",
+    "ContentComparisonEvidence",
+    "StagingMirrorResult",
+    "GscPropertyScopeResult",
+    "HostCanonicalFinding",
+    "HostCanonicalMatrixEvidence",
 ]

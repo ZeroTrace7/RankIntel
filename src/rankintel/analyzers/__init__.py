@@ -19,6 +19,7 @@ from rankintel.analyzers.query_page_analyzer import SiteQueryPageAnalyzer
 from rankintel.analyzers.topic_coverage_analyzer import SiteTopicCoverageAnalyzer
 from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
 from rankintel.analyzers.search_gap_analyzer import SearchGapAnalyzer
+from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 
 __all__ = [
     "TrustEvaluator",
@@ -39,4 +40,5 @@ __all__ = [
     "SiteTopicCoverageAnalyzer",
     "CannibalizationAnalyzer",
     "SearchGapAnalyzer",
+    "HostCanonicalAndMirrorAnalyzer",
 ]

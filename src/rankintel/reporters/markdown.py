@@ -187,6 +187,65 @@ class MarkdownReporter:
         lines.append(f"- **Image Alt Coverage:** {p.images_with_alt} / {p.total_images} images have alt attributes ({alt_pct}%)")
         lines.append("")
 
+        # Host Canonical, Redirect Chains, Staging Mirrors & GSC Scope (Milestone 3)
+        hc = getattr(report, "unified_host_canonical", None)
+        if hc is not None:
+            lines.append("## 🌐 HOST CANONICAL, REDIRECT CHAINS & STAGING MIRROR INTEGRITY")
+            lines.append(f"- **Status:** `{hc.status.value}` | **Provenance:** `{hc.provenance}`")
+            lines.append(f"- **Observed Canonical Host:** `{hc.canonical_host or 'N/A'}` | **Observed Canonical URL:** `{hc.canonical_url or 'N/A'}`")
+            lines.append(f"- **HTTP Requests Executed:** {hc.http_requests_made}")
+            if hc.redirect_loops:
+                lines.append(f"- **Redirect Loops Detected:** 🔴 {', '.join(hc.redirect_loops)}")
+            if hc.indexable_mirror_hosts:
+                lines.append(f"- **Indexable Duplicate Staging Mirror Hosts:** 🔴 {', '.join(hc.indexable_mirror_hosts)}")
+
+            if hc.variant_chains:
+                lines.append("\n### 🔀 Host & Protocol Variant Convergence")
+                lines.append("| Variant | Initial URL | Hops | Final Status | Final URL | Declared Canonical | Effective Noindex | Redirect Status |")
+                lines.append("|---|---|---:|---:|---|---|---|---|")
+                for vc in hc.variant_chains:
+                    st_str = str(vc.final_status_code) if vc.final_status_code is not None else "N/A"
+                    fin_u = vc.final_url or vc.error_message or "N/A"
+                    can_u = vc.canonical_url or "None"
+                    no_idx = str(vc.effective_noindex) if vc.effective_noindex is not None else "N/A"
+                    lines.append(f"| `{vc.variant_label}` | `{vc.initial_url}` | {vc.total_hops} | {st_str} | `{fin_u}` | `{can_u}` | `{no_idx}` | `{vc.redirect_status}` |")
+
+            if hc.staging_mirror_results:
+                lines.append("\n### 🪞 Staging Mirror Validation")
+                lines.append("| Mirror URL | Classification | Status | Effective Noindex | robots.txt Disallow | Content Similarity |")
+                lines.append("|---|---|---|---|---|---|")
+                for sm in hc.staging_mirror_results:
+                    sim_str = (
+                        f"Identical={sm.content_comparison.substantially_identical} (Jaccard={sm.content_comparison.shingle_jaccard_similarity}, Hamming={sm.content_comparison.simhash_hamming_distance})"
+                        if sm.content_comparison
+                        else "N/A"
+                    )
+                    lines.append(
+                        f"| `{sm.mirror_url}` | `{sm.classification.value}` | `{sm.status.value}` | `{sm.effective_noindex}` | `{sm.robots_txt_disallows_crawl}` | {sim_str} |"
+                    )
+                    if sm.noindex_inspection_note:
+                        lines.append(f"  - *Directives Note ({sm.mirror_host}):* {sm.noindex_inspection_note}")
+
+            if hc.gsc_property_scope:
+                gs = hc.gsc_property_scope
+                lines.append("\n### 🔎 Google Search Console Property-Scope Validation")
+                lines.append(f"- **Configured Property:** `{gs.configured_property}` (`{gs.property_type}`)")
+                lines.append(f"- **Observed Canonical URL:** `{gs.observed_canonical_url or 'N/A'}`")
+                lines.append(f"- **Scope Status:** `{gs.scope_status}` | **Host Mismatch:** `{gs.gsc_host_mismatch}`")
+                if gs.mismatch_reasons:
+                    lines.append(f"- **Mismatch Reasons:** {'; '.join(gs.mismatch_reasons)}")
+                lines.append(f"- *Scope Note:* {gs.ownership_verification_note}")
+
+            if hc.findings:
+                lines.append("\n### 📋 Host Canonical & Mirror Findings")
+                for hcf in hc.findings:
+                    icon = "🔴" if hcf.severity in ("CRITICAL", "HIGH") else ("🟡" if hcf.severity == "MEDIUM" else "ℹ️")
+                    lines.append(f"- {icon} **[{hcf.severity}] {hcf.code}** (`{hcf.affected_host}` | `{hcf.observed_status}`): {hcf.description} *(Source: `{hcf.source_url}`; Basis: `{hcf.comparison_basis}`)*")
+
+            if hc.limitations:
+                lines.append("\n- **Limitations:** " + "; ".join(hc.limitations))
+            lines.append("")
+
         # Multi-page site crawl
         if report.site_crawl and (report.site_crawl.pages_crawled > 0 or len(report.site_crawl.crawl_records) > 0):
             sc = report.site_crawl

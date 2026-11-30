@@ -285,8 +285,8 @@ def _detect_waf_block(status_code: Optional[int], headers: Dict[str, str], html:
 
         waf = RetrievalReadinessEngine.detect_waf_and_challenges(
             status_code=status_code or 0,
-            headers=headers or {},
-            html=html or "",
+            response_headers=headers or {},
+            raw_html=html or "",
         )
         return waf.is_blocked, waf.waf_provider, list(waf.challenge_indicators)
     except Exception:

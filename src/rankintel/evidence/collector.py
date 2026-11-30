@@ -30,6 +30,7 @@ from rankintel.engines.schema_validator_engine import SchemaGraphValidatorEngine
 from rankintel.engines.multimodal_agent_engine import MultimodalAgentEngine
 from rankintel.engines.external_visibility_engine import ExternalVisibilityEngine
 from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
+from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 from rankintel.models.schema import (
     EngineResult,
     SecurityStatus,
@@ -53,6 +54,8 @@ from rankintel.models.schema import (
     MultimodalAgentIntelligence,
     ExternalVisibilityEvidence,
     ExternalVisibilityStatus,
+    HostCanonicalMatrixEvidence,
+    HostCanonicalStatus,
 )
 import asyncio
 import concurrent.futures
@@ -68,15 +71,22 @@ class EvidenceCollector:
         enable_external_visibility: bool = False,
         external_providers: Optional[List[str]] = None,
         no_browser: Optional[bool] = None,
+        check_host_variants: bool = False,
+        staging_mirrors: Optional[List[str]] = None,
+        gsc_property: Optional[str] = None,
     ):
         if no_browser is None:
             self.no_browser = os.getenv("RANKINTEL_NO_BROWSER", "").lower() in ("1", "true", "yes")
         else:
             self.no_browser = bool(no_browser)
+        self.check_host_variants = bool(check_host_variants)
+        self.staging_mirrors = list(staging_mirrors or [])
+        self.gsc_property = gsc_property
         self.seo_engine = SeoEngine()
         self.geo_engine = GeoOptimizerAdapter()  # wraps geo-optimizer-skill
         self.browser_engine = BrowserEngine()
         self.performance_engine = PerformanceEngine(no_browser=self.no_browser)
+        self.host_canonical_analyzer = HostCanonicalAndMirrorAnalyzer()
         self.mcp_engine = McpEngine()
         self.image_engine = ImageEngine()
         self.accessibility_engine = AccessibilityEngine()
@@ -116,6 +126,9 @@ class EvidenceCollector:
         enable_external_visibility: Optional[bool] = None,
         external_providers: Optional[List[str]] = None,
         no_browser: Optional[bool] = None,
+        check_host_variants: Optional[bool] = None,
+        staging_mirrors: Optional[List[str]] = None,
+        gsc_property: Optional[str] = None,
     ) -> Dict[str, EngineResult]:
         """Run all engines on the target URL and collect raw evidence."""
         if enable_external_visibility is not None:
@@ -866,5 +879,42 @@ class EvidenceCollector:
                     facts=["External AI visibility measurement is disabled (opt-in via --external-ai)."],
                 ),
             )
+
+        # 22. Host Canonical & Staging Mirror Integrity (Milestone 3) — Optional host-variant pass; zero extra HTTP during ordinary single-origin audits
+        eff_check_variants = self.check_host_variants if check_host_variants is None else bool(check_host_variants)
+        eff_staging = self.staging_mirrors if staging_mirrors is None else list(staging_mirrors)
+        eff_gsc = self.gsc_property if gsc_property is None else gsc_property
+        if eff_check_variants or eff_staging:
+            try:
+                prefetched: Dict[str, Dict[str, Any]] = {}
+                if seo_res and seo_res.on_page and seo_res.on_page.status_code == 200 and seo_res.raw_html:
+                    prefetched[url] = {
+                        "status_code": 200,
+                        "headers": dict(seo_res.on_page.response_headers or {}),
+                        "raw_html": seo_res.raw_html,
+                    }
+                hc_ev = self.host_canonical_analyzer.analyze(
+                    target_url=url,
+                    staging_mirrors=eff_staging,
+                    gsc_property=eff_gsc,
+                    prefetched_responses=prefetched,
+                    check_variants=eff_check_variants,
+                )
+                results["host_canonical_analyzer"] = EngineResult(
+                    engine_name="host_canonical_analyzer",
+                    status="success" if hc_ev.status in (HostCanonicalStatus.SUCCESS, HostCanonicalStatus.PARTIAL) else hc_ev.status.value.lower(),
+                    host_canonical=hc_ev,
+                )
+            except Exception as e:
+                results["host_canonical_analyzer"] = EngineResult(
+                    engine_name="host_canonical_analyzer",
+                    status="error",
+                    error_message=f"Host canonical analyzer failed: {e}",
+                    host_canonical=HostCanonicalMatrixEvidence(
+                        status=HostCanonicalStatus.ERROR,
+                        target_url=url,
+                        limitations=[f"Evaluation failed: {e}"],
+                    ),
+                )
 
         return results

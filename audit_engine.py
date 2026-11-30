@@ -37,6 +37,9 @@ def run_audit(
     external_providers: Optional[str] = None,
     external_intelligence: bool = False,
     no_browser: bool = False,
+    check_host_variants: bool = False,
+    staging_mirrors: Optional[List[str]] = None,
+    gsc_property: Optional[str] = None,
 ):
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -57,6 +60,9 @@ def run_audit(
             enable_external_visibility=external_ai,
             external_providers=providers_list,
             no_browser=no_browser,
+            check_host_variants=check_host_variants,
+            staging_mirrors=staging_mirrors,
+            gsc_property=gsc_property,
         )
         engine_results = collector.collect(
             url,
@@ -67,7 +73,12 @@ def run_audit(
     # Phase 2: Synthesize Intelligence
     with console.status("[bold cyan]Reconciling evidence, provenance, and detecting cross-engine conflicts...[/bold cyan]", spinner="dots"):
         synthesizer = IntelligenceSynthesizer()
-        report = synthesizer.synthesize(url, engine_results, external_intelligence=external_intelligence)
+        report = synthesizer.synthesize(
+            url,
+            engine_results,
+            external_intelligence=external_intelligence,
+            gsc_scope_property=gsc_property,
+        )
 
     # Optional: Deep Multi-Page Crawling
     if deep_crawl:
@@ -221,6 +232,14 @@ def run_audit(
             "Site External AI Visibility",
             f"{sevi.total_observations_completed}/{sevi.total_queries_planned} queries ({sevi.total_target_citations} cited, {sevi.total_target_domain_mentions} mentions)",
             "site-wide controlled provider observations"
+        )
+
+    if getattr(report, "unified_host_canonical", None):
+        hc = report.unified_host_canonical
+        table.add_row(
+            "Host Canonical & Mirrors",
+            f"{hc.status.value} ({len(hc.variant_chains)} variants, {len(hc.staging_mirror_results)} mirrors, {len(hc.canonical_conflicts)} conflicts)",
+            f"canonical={hc.canonical_host or 'N/A'}" + (f" | GSC={hc.gsc_property_scope.scope_status}" if hc.gsc_property_scope else "")
         )
 
     console.print(table)
@@ -555,6 +574,30 @@ if __name__ == "__main__":
     ext_ai = "--external-ai" in sys.argv
     ext_intel = "--external-intelligence" in sys.argv
     no_browser = "--no-browser" in sys.argv
+    check_host_variants = "--check-host-variants" in sys.argv
+
+    staging_mirrors_list: List[str] = []
+    consumed_opt_values: Set[str] = set() if False else set()
+    for idx, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--staging-mirror" and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
+            val = sys.argv[idx + 1]
+            consumed_opt_values.add(val)
+            for item in val.split(","):
+                if item.strip():
+                    staging_mirrors_list.append(item.strip())
+        elif arg.startswith("--staging-mirror="):
+            val = arg.split("=", 1)[1]
+            for item in val.split(","):
+                if item.strip():
+                    staging_mirrors_list.append(item.strip())
+
+    gsc_prop_opt = None
+    for idx, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--gsc-property" and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
+            gsc_prop_opt = sys.argv[idx + 1]
+            consumed_opt_values.add(gsc_prop_opt)
+        elif arg.startswith("--gsc-property="):
+            gsc_prop_opt = arg.split("=", 1)[1]
 
     ext_prov = None
     if "--external-providers" in sys.argv:
@@ -574,7 +617,7 @@ if __name__ == "__main__":
         except (ValueError, IndexError):
             pass
 
-    cleaned_args = [a for a in sys.argv[1:] if not a.startswith("--") and a not in ("json", "markdown") and (ext_prov is None or a != ext_prov) and (target_opt is None or a != target_opt)]
+    cleaned_args = [a for a in sys.argv[1:] if not a.startswith("--") and a not in ("json", "markdown") and a not in consumed_opt_values and (ext_prov is None or a != ext_prov) and (target_opt is None or a != target_opt)]
 
     if cleaned_args and cleaned_args[0].lower() in ("analyze-gaps", "capability-gaps", "gap-analysis"):
         run_analyze_gaps(output_format=fmt)
@@ -612,5 +655,8 @@ if __name__ == "__main__":
             external_providers=ext_prov,
             external_intelligence=ext_intel,
             no_browser=no_browser,
+            check_host_variants=check_host_variants,
+            staging_mirrors=staging_mirrors_list or None,
+            gsc_property=gsc_prop_opt,
         )
 

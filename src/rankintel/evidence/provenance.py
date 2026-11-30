@@ -538,4 +538,20 @@ class ProvenanceTagger:
                     confidence="high",
                 ))
 
+        # 23. Host Canonical & Staging Mirror Integrity (Milestone 3)
+        hc_res = engine_results.get("host_canonical_analyzer")
+        if hc_res and hc_res.host_canonical:
+            hc_ev = hc_res.host_canonical
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Host Canonical Matrix ({hc_ev.status.value}): canonical_host={hc_ev.canonical_host or 'unverified'}, "
+                    f"variants={len(hc_ev.variant_chains)}, mirrors={len(hc_ev.staging_mirror_results)}, "
+                    f"gsc_mismatch={hc_ev.gsc_host_mismatch}"
+                ),
+                source_file="HTTP hop-by-hop redirect trace, HTML canonical/robots, & GSC scope",
+                engine="host_canonical_analyzer",
+                evidence_snippet=f"HTTP requests: {hc_ev.http_requests_made}; Conflicts: {len(hc_ev.canonical_conflicts)}",
+                confidence="high" if hc_ev.status.value == "SUCCESS" else "medium",
+            ))
+
         return tags
