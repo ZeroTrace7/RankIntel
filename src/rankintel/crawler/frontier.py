@@ -373,6 +373,12 @@ class CrawlFrontier:
             pass
 
         try:
+            from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
+            SiteMetaConsistencyAnalyzer.analyze_site(result)
+        except Exception:
+            pass
+
+        try:
             from rankintel.analyzers.entity_analyzer import SiteEntityAnalyzer
             SiteEntityAnalyzer.analyze_site(result)
         except Exception:

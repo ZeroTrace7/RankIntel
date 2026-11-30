@@ -85,6 +85,8 @@ def run_audit(
         with console.status(f"[bold blue]Deep crawling up to {max_pages} pages for site hygiene...[/bold blue]", spinner="dots"):
             site_crawl = collector.seo_engine.crawl_site(url, max_pages=max_pages)
             report.site_crawl = site_crawl
+            if site_crawl and getattr(site_crawl, "meta_consistency_intelligence", None):
+                report.unified_meta_consistency = site_crawl.meta_consistency_intelligence
 
     # Phase 3: Persist Audit Report
     if output_format == "json":
@@ -240,6 +242,18 @@ def run_audit(
             "Host Canonical & Mirrors",
             f"{hc.status.value} ({len(hc.variant_chains)} variants, {len(hc.staging_mirror_results)} mirrors, {len(hc.canonical_conflicts)} conflicts)",
             f"canonical={hc.canonical_host or 'N/A'}" + (f" | GSC={hc.gsc_property_scope.scope_status}" if hc.gsc_property_scope else "")
+        )
+
+    mc_ev = (
+        report.site_crawl.meta_consistency_intelligence
+        if (report.site_crawl and getattr(report.site_crawl, "meta_consistency_intelligence", None))
+        else getattr(report, "unified_meta_consistency", None)
+    )
+    if mc_ev is not None:
+        table.add_row(
+            "Metadata Consistency",
+            f"{mc_ev.status} ({mc_ev.indexable_pages_count}/{mc_ev.total_pages_inspected} indexable, {len(mc_ev.exact_duplicate_title_clusters)} dup-titles)",
+            f"scope={mc_ev.scope} | findings={len(mc_ev.findings)}"
         )
 
     console.print(table)

@@ -31,6 +31,7 @@ from rankintel.engines.multimodal_agent_engine import MultimodalAgentEngine
 from rankintel.engines.external_visibility_engine import ExternalVisibilityEngine
 from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
 from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
+from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
 from rankintel.models.schema import (
     EngineResult,
     SecurityStatus,
@@ -56,6 +57,7 @@ from rankintel.models.schema import (
     ExternalVisibilityStatus,
     HostCanonicalMatrixEvidence,
     HostCanonicalStatus,
+    SiteMetaConsistencyEvidence,
 )
 import asyncio
 import concurrent.futures
@@ -916,5 +918,29 @@ class EvidenceCollector:
                         limitations=[f"Evaluation failed: {e}"],
                     ),
                 )
+
+        # 23. Site Meta Consistency Evaluation (Milestone 4) — Reuses collected HTML & On-Page signals (zero extra HTTP requests)
+        try:
+            mc_ev = SiteMetaConsistencyAnalyzer.evaluate_page(
+                url=url,
+                raw_html=static_html or primary_html,
+                on_page=on_page_data if 'on_page_data' in locals() else None,
+            )
+            results["meta_consistency_analyzer"] = EngineResult(
+                engine_name="meta_consistency_analyzer",
+                status="success" if mc_ev.status == "success" else mc_ev.status,
+                meta_consistency=mc_ev,
+            )
+        except Exception as e:
+            results["meta_consistency_analyzer"] = EngineResult(
+                engine_name="meta_consistency_analyzer",
+                status="error",
+                error_message=f"Meta consistency analyzer failed: {e}",
+                meta_consistency=SiteMetaConsistencyEvidence(
+                    status="error",
+                    scope="single_page",
+                    limitations=[f"Evaluation failed: {e}"],
+                ),
+            )
 
         return results

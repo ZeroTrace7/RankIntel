@@ -123,12 +123,55 @@ class TrustLayerScore(BaseModel):
     signals_found: List[str] = Field(default_factory=list)
     signals_missing: List[str] = Field(default_factory=list)
 
+
+class B2BTrustSignals(BaseModel):
+    organization_schema_present: bool = False
+    service_or_local_business_schema_present: bool = False
+    contact_phone_observed: bool = False
+    contact_email_observed: bool = False
+    physical_address_or_centre_observed: bool = False
+    registration_identifiers_observed: List[str] = Field(default_factory=list)
+    operating_capability_signals: List[str] = Field(default_factory=list)
+    role_separation_signals: List[str] = Field(default_factory=list)
+    role_conflation_risk: bool = False
+    verification_status: str = "OBSERVED_WEBSITE_SIGNALS_UNVERIFIED"
+
+
+class GovernmentDomainObservation(BaseModel):
+    url: str
+    hostname: str
+    matched_rule: str
+    relationship: str = "EXTERNAL_REFERENCE_ONLY"
+
+
+class SocialIdentityObservation(BaseModel):
+    url: str
+    platform: str
+    source: str  # schema_sameas, dom_link
+    verification_status: str = "DECLARED_LINK_UNVERIFIED"
+
+
+class AccreditationClaimObservation(BaseModel):
+    claim_text: str
+    standard_or_body: str
+    context_role: str  # CONSULTANCY_SERVICE_CONTEXT, LABORATORY_CAPABILITY_CLAIM, THIRD_PARTY_PROVIDER_CONTEXT, CERTIFICATION_AUTHORITY_REFERENCE, GENERAL_MENTION
+    verification_status: str = "OBSERVED_CLAIM_UNVERIFIED"
+
+
 class TrustStackResult(BaseModel):
     overall_score: int = 0  # 0-100 normalized
     raw_score: int = 0      # 0-25 sum of 5 layers
     grade: str = "F"        # A, B, C, D, F
+    ruleset_version: str = "trust_v2.0_recalibrated"
+    layer_weights: Dict[str, float] = Field(default_factory=dict)
     layers: Dict[str, TrustLayerScore] = Field(default_factory=dict)
     summary: str = ""
+    b2b_trust_signals: Optional[B2BTrustSignals] = None
+    government_domain_observations: List[GovernmentDomainObservation] = Field(default_factory=list)
+    social_identity_observations: List[SocialIdentityObservation] = Field(default_factory=list)
+    accreditation_claim_observations: List[AccreditationClaimObservation] = Field(default_factory=list)
+    calibration_notes: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
 
 class PerformanceMetric(BaseModel):
     name: str
@@ -2466,6 +2509,7 @@ class SiteCrawlResult(BaseModel):
     schema_validation_intelligence: Optional[SchemaGraphValidationEvidence] = None
     multimodal_agent_intelligence: Optional[SiteMultimodalAgentIntelligence] = None
     external_visibility_intelligence: Optional[SiteExternalVisibilityIntelligence] = None
+    meta_consistency_intelligence: Optional[SiteMetaConsistencyEvidence] = None
 
 
 class HostCanonicalStatus(str, Enum):
@@ -2622,6 +2666,124 @@ class HostCanonicalMatrixEvidence(BaseModel):
     limitations: List[str] = Field(default_factory=list)
 
 
+class MetaPresenceStatus(str, Enum):
+    PRESENT = "PRESENT"
+    MISSING = "MISSING"
+    EMPTY = "EMPTY"
+
+
+class MetaIndexabilityCategory(str, Enum):
+    INDEXABLE_CANONICAL_CANDIDATE = "INDEXABLE_CANONICAL_CANDIDATE"
+    CANONICALIZED_ELSEWHERE = "CANONICALIZED_ELSEWHERE"
+    NOINDEX = "NOINDEX"
+    REDIRECTED = "REDIRECTED"
+    BLOCKED = "BLOCKED"
+    UNAVAILABLE_OR_ERROR = "UNAVAILABLE_OR_ERROR"
+
+
+class MetaTitleH1Alignment(str, Enum):
+    EXACT_MATCH = "EXACT_MATCH"
+    STRONG_OVERLAP = "STRONG_OVERLAP"
+    LEGITIMATE_COMPLEMENTARY = "LEGITIMATE_COMPLEMENTARY"
+    WEAK_OR_DIVERGENT = "WEAK_OR_DIVERGENT"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class MetaContentAlignment(str, Enum):
+    ALIGNED = "ALIGNED"
+    PARTIAL_ALIGNMENT = "PARTIAL_ALIGNMENT"
+    LOW_OVERLAP = "LOW_OVERLAP"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class PageMetaConsistencyRecord(BaseModel):
+    url: str
+    http_status: int = 0
+    indexability_category: MetaIndexabilityCategory = MetaIndexabilityCategory.UNAVAILABLE_OR_ERROR
+    canonical_url: Optional[str] = None
+    canonical_group_target: Optional[str] = None
+    raw_title: Optional[str] = None
+    normalized_title: str = ""
+    title_status: MetaPresenceStatus = MetaPresenceStatus.MISSING
+    title_length: int = 0
+    raw_meta_description: Optional[str] = None
+    normalized_meta_description: str = ""
+    meta_description_status: MetaPresenceStatus = MetaPresenceStatus.MISSING
+    meta_description_length: int = 0
+    h1_texts: List[str] = Field(default_factory=list)
+    title_h1_alignment: MetaTitleH1Alignment = MetaTitleH1Alignment.UNAVAILABLE
+    title_h1_note: str = ""
+    metadata_content_alignment: MetaContentAlignment = MetaContentAlignment.INSUFFICIENT_EVIDENCE
+    metadata_content_overlap_ratio: Optional[float] = None
+    advisory_length_notes: List[str] = Field(default_factory=list)
+
+
+class MetaDuplicateCluster(BaseModel):
+    cluster_id: str
+    field: str  # "title" or "meta_description"
+    match_type: str  # "EXACT_DUPLICATE" or "NEAR_DUPLICATE"
+    normalized_value: str
+    raw_samples: List[str] = Field(default_factory=list)
+    similarity_score: float = 1.0
+    affected_urls: List[str] = Field(default_factory=list)
+    canonical_groups_count: int = 0
+
+
+class MetaTemplateGroup(BaseModel):
+    template_id: str
+    field: str  # "title" or "meta_description"
+    template_pattern: str
+    page_count: int = 0
+    sample_urls: List[str] = Field(default_factory=list)
+    sample_raw_values: List[str] = Field(default_factory=list)
+
+
+class MetaConsistencyFinding(BaseModel):
+    finding_id: str
+    code: str
+    severity: str  # HIGH, MEDIUM, LOW, INFO
+    evidence_nature: str  # FACT, OBSERVED_MEASUREMENT, ANALYSIS, UNKNOWN
+    title: str
+    description: str
+    affected_urls: List[str] = Field(default_factory=list)
+    supporting_evidence: Dict[str, Any] = Field(default_factory=dict)
+    confidence: str = "HIGH"
+    limitations: List[str] = Field(default_factory=list)
+
+
+class SiteMetaConsistencyEvidence(BaseModel):
+    status: str = "success"  # success, partial, insufficient_evidence, error
+    scope: str = "site"  # site, single_page
+    ruleset_version: str = "meta_consistency_v1.0"
+    total_pages_inspected: int = 0
+    indexable_pages_count: int = 0
+    canonicalized_elsewhere_count: int = 0
+    noindex_pages_count: int = 0
+    redirected_pages_count: int = 0
+    blocked_pages_count: int = 0
+    unavailable_pages_count: int = 0
+    missing_title_urls: List[str] = Field(default_factory=list)
+    empty_title_urls: List[str] = Field(default_factory=list)
+    missing_description_urls: List[str] = Field(default_factory=list)
+    empty_description_urls: List[str] = Field(default_factory=list)
+    exact_duplicate_title_clusters: List[MetaDuplicateCluster] = Field(default_factory=list)
+    near_duplicate_title_clusters: List[MetaDuplicateCluster] = Field(default_factory=list)
+    exact_duplicate_description_clusters: List[MetaDuplicateCluster] = Field(default_factory=list)
+    near_duplicate_description_clusters: List[MetaDuplicateCluster] = Field(default_factory=list)
+    title_template_groups: List[MetaTemplateGroup] = Field(default_factory=list)
+    description_template_groups: List[MetaTemplateGroup] = Field(default_factory=list)
+    title_h1_divergent_urls: List[str] = Field(default_factory=list)
+    low_content_alignment_urls: List[str] = Field(default_factory=list)
+    page_records: List[PageMetaConsistencyRecord] = Field(default_factory=list)
+    findings: List[MetaConsistencyFinding] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -2652,6 +2814,7 @@ class EngineResult(BaseModel):
     multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     external_visibility: Optional[ExternalVisibilityEvidence] = None
     host_canonical: Optional[HostCanonicalMatrixEvidence] = None
+    meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -2780,6 +2943,7 @@ class SynthesisReport(BaseModel):
     unified_multimodal_agent: Optional[MultimodalAgentIntelligence] = None
     unified_external_visibility: Optional[ExternalVisibilityEvidence] = None
     unified_host_canonical: Optional[HostCanonicalMatrixEvidence] = None
+    unified_meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
 
     site_crawl: Optional[SiteCrawlResult] = None
     

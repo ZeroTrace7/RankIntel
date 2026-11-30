@@ -187,6 +187,22 @@ def rankintel_audit(
         "host_canonical_status": report.unified_host_canonical.status.value if getattr(report, "unified_host_canonical", None) else None,
         "host_canonical_gsc_mismatch": report.unified_host_canonical.gsc_host_mismatch if getattr(report, "unified_host_canonical", None) else False,
         "host_canonical_indexable_mirrors": report.unified_host_canonical.indexable_mirror_hosts if getattr(report, "unified_host_canonical", None) else [],
+        "trust_ruleset_version": report.unified_trust.ruleset_version if report.unified_trust else None,
+        "trust_b2b_signals": report.unified_trust.b2b_trust_signals.model_dump() if (report.unified_trust and report.unified_trust.b2b_trust_signals) else None,
+        "trust_government_domain_observations": [g.model_dump() for g in report.unified_trust.government_domain_observations] if report.unified_trust else [],
+        "trust_social_identity_observations": [s.model_dump() for s in report.unified_trust.social_identity_observations] if report.unified_trust else [],
+        "trust_accreditation_claims": [a.model_dump() for a in report.unified_trust.accreditation_claim_observations] if report.unified_trust else [],
+        "meta_consistency_summary": {
+            "scope": report.unified_meta_consistency.scope,
+            "status": report.unified_meta_consistency.status,
+            "indexable_pages": report.unified_meta_consistency.indexable_pages_count,
+            "missing_titles": len(report.unified_meta_consistency.missing_title_urls),
+            "missing_descriptions": len(report.unified_meta_consistency.missing_description_urls),
+            "exact_duplicate_title_clusters": len(report.unified_meta_consistency.exact_duplicate_title_clusters),
+            "exact_duplicate_description_clusters": len(report.unified_meta_consistency.exact_duplicate_description_clusters),
+            "findings_count": len(report.unified_meta_consistency.findings),
+        } if getattr(report, "unified_meta_consistency", None) else None,
+        "meta_consistency_intelligence": report.unified_meta_consistency.model_dump() if getattr(report, "unified_meta_consistency", None) else None,
     }
 
 @mcp.tool

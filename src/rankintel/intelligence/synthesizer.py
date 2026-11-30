@@ -34,6 +34,7 @@ from rankintel.models.schema import (
     HostCanonicalMatrixEvidence,
     HostCanonicalStatus,
     HostCanonicalFinding,
+    SiteMetaConsistencyEvidence,
     SecurityStatus,
     WcagStatus,
     SecuritySeverity,
@@ -145,9 +146,13 @@ class IntelligenceSynthesizer:
         else:
             unified_geo = GeoAeoEvidence()
 
-        # 5. Trust Stack Reconciliation — pass raw_html so soup is no longer None
+        # 5. Trust Stack Reconciliation — pass raw_html (browser DOM or static HTML fallback)
         browser_res = engine_results.get("browser_engine")
-        _raw_html = browser_res.raw_html if browser_res else None
+        _raw_html = (
+            browser_res.raw_html
+            if (browser_res and browser_res.raw_html)
+            else (seo_res.raw_html if seo_res else None)
+        )
         unified_trust = TrustEvaluator.evaluate(
             url=url,
             on_page=unified_on_page,
@@ -428,6 +433,14 @@ class IntelligenceSynthesizer:
                     )
                 )
 
+        # 23. Site Meta Consistency Reconciliation (Milestone 4)
+        mc_res = engine_results.get("meta_consistency_analyzer")
+        unified_meta_consistency = (
+            mc_res.meta_consistency
+            if (mc_res and mc_res.meta_consistency)
+            else None
+        )
+
         # Build Prioritized Actions
         actions = self._build_prioritized_actions(
             unified_on_page,
@@ -444,6 +457,7 @@ class IntelligenceSynthesizer:
             entity=unified_entity,
             internal_link=unified_internal_link,
             host_canonical=unified_host_canonical,
+            meta_consistency=unified_meta_consistency,
         )
 
         # Generate Production Fixes — only when genuinely needed
@@ -499,6 +513,7 @@ class IntelligenceSynthesizer:
             unified_multimodal_agent=unified_multimodal_agent,
             unified_external_visibility=unified_external_visibility,
             unified_host_canonical=unified_host_canonical,
+            unified_meta_consistency=unified_meta_consistency,
             cloud_intelligence=cloud_intelligence,
             fixes=fixes
         )
@@ -576,6 +591,7 @@ class IntelligenceSynthesizer:
         entity: Optional[EntityEvidence] = None,
         internal_link: Optional[InternalLinkEvidence] = None,
         host_canonical: Optional[HostCanonicalMatrixEvidence] = None,
+        meta_consistency: Optional[SiteMetaConsistencyEvidence] = None,
     ) -> List[PrioritizedAction]:
         actions: List[PrioritizedAction] = []
 
@@ -808,5 +824,27 @@ class IntelligenceSynthesizer:
                         rationale=f"Cross-host canonical/mirror integrity signal ({hcf.code}; basis: {hcf.comparison_basis}).",
                         engine_confidence="HIGH (Deterministic HTTP & HTML canonical inspection)"
                     ))
+
+        # Site Meta Consistency findings (HIGH / MEDIUM only)
+        if meta_consistency and meta_consistency.findings:
+            for mf in meta_consistency.findings:
+                if mf.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=mf.severity,
+                        title=mf.title,
+                        finding=mf.description,
+                        rationale=f"Observed metadata consistency finding ({mf.code}; confidence: {mf.confidence}).",
+                        engine_confidence=f"{mf.confidence.upper()} (Deterministic HTML metadata & canonical/robots inspection)"
+                    ))
+
+        # Trust role-separation advisory (B2B consultancy vs accredited lab/cert body)
+        if trust and getattr(trust, "b2b_trust_signals", None) and trust.b2b_trust_signals.role_conflation_risk:
+            actions.append(PrioritizedAction(
+                level="MEDIUM",
+                title="Clarify Consultancy vs Testing Laboratory / Certification Body Role Separation",
+                finding="Observed overlapping regulatory, certification, and testing-laboratory terms without an explicit role disclaimer on this page.",
+                rationale="Explicitly distinguishing advisory/liaison services from accredited certification bodies or third-party labs improves E-E-A-T role clarity.",
+                engine_confidence="MEDIUM (Recalibrated B2B role-separation heuristic)"
+            ))
 
         return actions

@@ -554,4 +554,21 @@ class ProvenanceTagger:
                 confidence="high" if hc_ev.status.value == "SUCCESS" else "medium",
             ))
 
+        # 24. Site Meta Consistency & Recalibrated Trust (Milestone 4)
+        mc_res = engine_results.get("meta_consistency_analyzer")
+        if mc_res and mc_res.meta_consistency:
+            mc_ev = mc_res.meta_consistency
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Metadata Consistency ({mc_ev.scope}): {mc_ev.indexable_pages_count} indexable page(s), "
+                    f"duplicate_titles={len(mc_ev.exact_duplicate_title_clusters)}, "
+                    f"duplicate_descs={len(mc_ev.exact_duplicate_description_clusters)}, "
+                    f"findings={len(mc_ev.findings)}"
+                ),
+                source_file="Static HTML <title>, <meta name='description'>, <h1>, canonical, & robots directives",
+                engine="meta_consistency_analyzer",
+                evidence_snippet=f"Missing titles: {len(mc_ev.missing_title_urls)}; Missing descriptions: {len(mc_ev.missing_description_urls)}",
+                confidence="high",
+            ))
+
         return tags

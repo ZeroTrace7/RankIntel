@@ -165,7 +165,10 @@ class MarkdownReporter:
         # Trust Stack (5-Layer E-E-A-T)
         t = report.unified_trust
         lines.append("## 🛡️ TRUST STACK & E-E-A-T AUDIT (5 LAYERS)")
-        lines.append(f"**Overall Trust Grade:** `{t.grade}` ({t.overall_score}/100, Raw {t.raw_score}/25)")
+        lines.append(f"**Overall Trust Grade:** `{t.grade}` ({t.overall_score}/100, Raw {t.raw_score}/25) | **Ruleset:** `{t.ruleset_version}`")
+        if t.layer_weights:
+            w_str = ", ".join(f"{k}={int(round(v * 100))}%" for k, v in t.layer_weights.items())
+            lines.append(f"**Layer Weights:** {w_str}")
         lines.append(f"*{t.summary}*\n")
         lines.append("| Trust Layer | Score | Signals Detected | Missing Safeguards |")
         lines.append("|---|---|---|---|")
@@ -174,6 +177,48 @@ class MarkdownReporter:
             missing_str = "<br>• ".join([""] + layer.signals_missing) if layer.signals_missing else "None"
             lines.append(f"| **{layer.label}** | {layer.score}/5 | {found_str} | {missing_str} |")
         lines.append("")
+
+        if t.b2b_trust_signals:
+            b2b = t.b2b_trust_signals
+            lines.append("### 🏢 B2B First-Party Identity & Role Signals *(OBSERVED_WEBSITE_SIGNALS_UNVERIFIED)*")
+            lines.append(
+                f"- **Schema:** Organization=`{b2b.organization_schema_present}` | Service/LocalBusiness=`{b2b.service_or_local_business_schema_present}`"
+            )
+            lines.append(
+                f"- **Contact & Operating Centre:** Phone=`{b2b.contact_phone_observed}` | Email=`{b2b.contact_email_observed}` | Address/Centre=`{b2b.physical_address_or_centre_observed}`"
+            )
+            if b2b.registration_identifiers_observed:
+                lines.append(f"- **Visible Registration Identifiers (Unverified):** {', '.join(b2b.registration_identifiers_observed)}")
+            if b2b.role_separation_signals:
+                lines.append(f"- **Role-Separation Signals:** {', '.join(b2b.role_separation_signals)}")
+            if b2b.role_conflation_risk:
+                lines.append("- **Role Conflation Risk:** 🟡 Overlapping consultancy/testing/certification phrasing without explicit role separation.")
+            lines.append("")
+
+        if t.government_domain_observations:
+            lines.append("### 🏛️ Authoritative / Government Domain Links *(External Reference Only — Never Implies Endorsement or Ownership)*")
+            for g in t.government_domain_observations[:10]:
+                lines.append(f"- `{g.hostname}` (`{g.matched_rule}` | `{g.relationship}`): `{g.url}`")
+            lines.append("")
+
+        if t.social_identity_observations:
+            lines.append("### 🌐 Declared Social Profile Links *(DECLARED_LINK_UNVERIFIED)*")
+            for s_obs in t.social_identity_observations[:10]:
+                lines.append(f"- `{s_obs.platform}` ({s_obs.source} | `{s_obs.verification_status}`): `{s_obs.url}`")
+            lines.append("")
+
+        if t.accreditation_claim_observations:
+            lines.append("### 📜 Observed Accreditation / Standards Mentions *(OBSERVED_CLAIM_UNVERIFIED)*")
+            for ac in t.accreditation_claim_observations[:10]:
+                lines.append(f"- **{ac.standard_or_body}** (`{ac.context_role}` | `{ac.verification_status}`): \"{ac.claim_text}\"")
+            lines.append("")
+
+        if t.calibration_notes:
+            lines.append("- **Calibration Notes:** " + "; ".join(t.calibration_notes))
+        if t.limitations:
+            lines.append("- **Trust Limitations:** " + "; ".join(t.limitations))
+        if t.calibration_notes or t.limitations:
+            lines.append("")
 
         # On-Page Signals
         lines.append("## 📝 ON-PAGE ARCHITECTURE")
@@ -186,6 +231,54 @@ class MarkdownReporter:
         alt_pct = round(p.images_with_alt / p.total_images * 100, 1) if p.total_images > 0 else 100.0
         lines.append(f"- **Image Alt Coverage:** {p.images_with_alt} / {p.total_images} images have alt attributes ({alt_pct}%)")
         lines.append("")
+
+        # Metadata Consistency & Alignment (Milestone 4)
+        mc = (
+            report.site_crawl.meta_consistency_intelligence
+            if (report.site_crawl and getattr(report.site_crawl, "meta_consistency_intelligence", None))
+            else getattr(report, "unified_meta_consistency", None)
+        )
+        if mc is not None:
+            lines.append("## 🏷️ SITE-WIDE METADATA CONSISTENCY & ALIGNMENT")
+            lines.append(f"- **Scope:** `{mc.scope}` | **Status:** `{mc.status}` | **Ruleset:** `{mc.ruleset_version}`")
+            lines.append(
+                f"- **Crawl & Indexability Partition (FACT):** {mc.total_pages_inspected} inspected | "
+                f"{mc.indexable_pages_count} indexable | {mc.canonicalized_elsewhere_count} canonicalized elsewhere | "
+                f"{mc.noindex_pages_count} noindex | {mc.redirected_pages_count} redirected | "
+                f"{mc.blocked_pages_count} blocked | {mc.unavailable_pages_count} unavailable"
+            )
+            lines.append(
+                f"- **Tag Presence (FACT):** Missing Title={len(mc.missing_title_urls)}, Empty Title={len(mc.empty_title_urls)} | "
+                f"Missing Meta Desc={len(mc.missing_description_urls)}, Empty Meta Desc={len(mc.empty_description_urls)}"
+            )
+            lines.append(
+                f"- **Duplicates & Templates (ANALYSIS):** Exact Dup Title Clusters={len(mc.exact_duplicate_title_clusters)}, "
+                f"Near-Dup Title Clusters={len(mc.near_duplicate_title_clusters)} | "
+                f"Exact Dup Desc Clusters={len(mc.exact_duplicate_description_clusters)}, "
+                f"Near-Dup Desc Clusters={len(mc.near_duplicate_description_clusters)} | "
+                f"Title Templates={len(mc.title_template_groups)}, Desc Templates={len(mc.description_template_groups)}"
+            )
+            if mc.title_h1_divergent_urls or mc.low_content_alignment_urls:
+                lines.append(
+                    f"- **Alignment Signals (HEURISTIC ANALYSIS):** Title-H1 Divergent={len(mc.title_h1_divergent_urls)}, "
+                    f"Low Meta-Content Overlap={len(mc.low_content_alignment_urls)}"
+                )
+            if mc.exact_duplicate_title_clusters:
+                lines.append("\n### 🔁 Exact Duplicate Title Clusters")
+                for cl in mc.exact_duplicate_title_clusters[:10]:
+                    lines.append(f"- **{len(cl.affected_urls)} indexable pages** share normalized title `{cl.normalized_value}` (sample raw: `{(cl.raw_samples[0] if cl.raw_samples else '')}`)")
+            if mc.exact_duplicate_description_clusters:
+                lines.append("\n### 🔁 Exact Duplicate Meta Description Clusters")
+                for cl in mc.exact_duplicate_description_clusters[:10]:
+                    lines.append(f"- **{len(cl.affected_urls)} indexable pages** share normalized description `{cl.normalized_value[:90]}...`")
+            if mc.findings:
+                lines.append("\n### 📋 Metadata Consistency Findings")
+                for mf in mc.findings[:15]:
+                    icon = "🔴" if mf.severity == "HIGH" else ("🟡" if mf.severity == "MEDIUM" else "ℹ️")
+                    lines.append(f"- {icon} **[{mf.severity} | {mf.evidence_nature} | Confidence: {mf.confidence}] {mf.code}:** {mf.description}")
+            if mc.limitations:
+                lines.append("\n- **Metadata Limitations:** " + "; ".join(mc.limitations))
+            lines.append("")
 
         # Host Canonical, Redirect Chains, Staging Mirrors & GSC Scope (Milestone 3)
         hc = getattr(report, "unified_host_canonical", None)
