@@ -49,10 +49,15 @@ def main():
 @click.option("--gsc-end-date", default=None, help="GSC end date (YYYY-MM-DD)")
 @click.option("--gsc-data-state", default="final", help="GSC data state ('final' or 'all')")
 @click.option("--gsc-dimensions", default="query,page", help="Comma-separated GSC dimensions")
+@click.option("--gsc-search-type", default="web", help="GSC search type (default: 'web')")
+@click.option("--gsc-device", default=None, help="Optional GSC device filter (e.g. DESKTOP, MOBILE, TABLET)")
+@click.option("--gsc-country", default=None, help="Optional GSC country filter (ISO-3166-1 alpha-3, e.g. ind, usa)")
+@click.option("--gsc-compare-start-date", default=None, help="Optional baseline GSC start date (YYYY-MM-DD) for temporal comparison")
+@click.option("--gsc-compare-end-date", default=None, help="Optional baseline GSC end date (YYYY-MM-DD) for temporal comparison")
 @click.option("--no-browser", is_flag=True, default=False, help="Disable headless browser rendering and Playwright lab fallback")
 @click.option("--check-host-variants", is_flag=True, default=False, help="Inspect http/https x apex/www host canonical convergence and redirect chains")
 @click.option("--staging-mirror", multiple=True, help="Explicit staging mirror URL(s) to compare against production canonical")
-def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", no_browser: bool = False, check_host_variants: bool = False, staging_mirror: tuple = ()):
+def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", gsc_search_type: str = "web", gsc_device: Optional[str] = None, gsc_country: Optional[str] = None, gsc_compare_start_date: Optional[str] = None, gsc_compare_end_date: Optional[str] = None, no_browser: bool = False, check_host_variants: bool = False, staging_mirror: tuple = ()):
     """Run full multi-engine SEO, GEO, browser, and performance triangulation audit."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -89,7 +94,12 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
                 "gsc_start_date": gsc_start_date,
                 "gsc_end_date": gsc_end_date,
                 "gsc_data_state": gsc_data_state,
-                "gsc_dimensions": [d.strip() for d in gsc_dimensions.split(",")] if gsc_dimensions else None
+                "gsc_dimensions": [d.strip() for d in gsc_dimensions.split(",")] if gsc_dimensions else None,
+                "gsc_search_type": gsc_search_type,
+                "gsc_device": gsc_device,
+                "gsc_country": gsc_country,
+                "gsc_compare_start_date": gsc_compare_start_date,
+                "gsc_compare_end_date": gsc_compare_end_date,
             }
         elif gsc_property:
             gsc_kwargs = {"gsc_scope_property": gsc_property}
@@ -102,6 +112,9 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             report.site_crawl = site_crawl
             if site_crawl and getattr(site_crawl, "meta_consistency_intelligence", None):
                 report.unified_meta_consistency = site_crawl.meta_consistency_intelligence
+            if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
+                from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
+                GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
 
     # Evaluate CI Policy if requested
     ci_mode = ci or ci_fail_on is not None or ci_max_remediations is not None
@@ -408,6 +421,14 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             "Metadata Consistency",
             f"{mc_ev.status} ({mc_ev.indexable_pages_count}/{mc_ev.total_pages_inspected} indexable, {len(mc_ev.exact_duplicate_title_clusters)} dup-titles)",
             f"scope={mc_ev.scope} | findings={len(mc_ev.findings)}"
+        )
+
+    if getattr(report, "gsc_cannibalization_intelligence", None):
+        gc = report.gsc_cannibalization_intelligence
+        table.add_row(
+            "GSC Query-Split Cannibalization",
+            f"{gc.status.value} ({gc.total_queries_evaluated} queries, {gc.multi_page_queries_count} multi-page)",
+            f"overlap={gc.classification_counts.get('LIKELY_INTENT_OVERLAP', 0)} | shift={gc.classification_counts.get('POSSIBLE_URL_DOMINANCE_SHIFT', 0)}"
         )
 
     console.print(table)

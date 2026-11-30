@@ -214,6 +214,16 @@ from rankintel.models.schema import (
     MetaTemplateGroup,
     MetaConsistencyFinding,
     SiteMetaConsistencyEvidence,
+    GscCannibalizationStatus,
+    GscQueryCannibalizationClassification,
+    GscQueryCannibalizationThresholds,
+    GscQueryPagePerformance,
+    GscRetrievalMetadata,
+    GscSearchAnalyticsDataset,
+    QueryPageDistribution,
+    QueryTemporalComparison,
+    QueryCannibalizationFinding,
+    GscCannibalizationEvidence,
 )
 
 __all__ = [
@@ -429,4 +439,14 @@ __all__ = [
     "MetaTemplateGroup",
     "MetaConsistencyFinding",
     "SiteMetaConsistencyEvidence",
+    "GscCannibalizationStatus",
+    "GscQueryCannibalizationClassification",
+    "GscQueryCannibalizationThresholds",
+    "GscQueryPagePerformance",
+    "GscRetrievalMetadata",
+    "GscSearchAnalyticsDataset",
+    "QueryPageDistribution",
+    "QueryTemporalComparison",
+    "QueryCannibalizationFinding",
+    "GscCannibalizationEvidence",
 ]

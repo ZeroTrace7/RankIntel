@@ -21,6 +21,7 @@ from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
 from rankintel.analyzers.search_gap_analyzer import SearchGapAnalyzer
 from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
+from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
 
 __all__ = [
     "TrustEvaluator",
@@ -43,4 +44,5 @@ __all__ = [
     "SearchGapAnalyzer",
     "HostCanonicalAndMirrorAnalyzer",
     "SiteMetaConsistencyAnalyzer",
+    "GscQueryCannibalizationAnalyzer",
 ]

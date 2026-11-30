@@ -35,6 +35,13 @@ from rankintel.models.schema import (
     HostCanonicalStatus,
     HostCanonicalFinding,
     SiteMetaConsistencyEvidence,
+    GscCannibalizationEvidence,
+    GscCannibalizationStatus,
+    GscQueryCannibalizationClassification,
+    GscQueryCannibalizationThresholds,
+    GscSearchAnalyticsDataset,
+    EvidenceProvenanceTag,
+    SiteCrawlResult,
     SecurityStatus,
     WcagStatus,
     SecuritySeverity,
@@ -46,6 +53,7 @@ from rankintel.intelligence.fixer import FixGenerator
 from rankintel.intelligence.remediation_engine import RemediationEngine
 from rankintel.providers.external import OpenSEOProvider
 from rankintel.providers.search_console import SearchConsoleProvider
+from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
 from rankintel.references.quality_gates import META_LENGTH_BOUNDS, HEADING_HIERARCHY_RULES
 from rankintel.analyzers.trust_evaluator import TrustEvaluator
 
@@ -55,7 +63,25 @@ class IntelligenceSynthesizer:
     def __init__(self):
         self.conflict_detector = ConflictDetector()
 
-    def synthesize(self, url: str, engine_results: Dict[str, EngineResult], external_intelligence: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: Optional[List[str]] = None, gsc_scope_property: Optional[str] = None) -> SynthesisReport:
+    def synthesize(
+        self,
+        url: str,
+        engine_results: Dict[str, EngineResult],
+        external_intelligence: bool = False,
+        gsc_property: Optional[str] = None,
+        gsc_start_date: Optional[str] = None,
+        gsc_end_date: Optional[str] = None,
+        gsc_data_state: str = "final",
+        gsc_dimensions: Optional[List[str]] = None,
+        gsc_scope_property: Optional[str] = None,
+        gsc_search_type: str = "web",
+        gsc_device: Optional[str] = None,
+        gsc_country: Optional[str] = None,
+        gsc_compare_start_date: Optional[str] = None,
+        gsc_compare_end_date: Optional[str] = None,
+        gsc_cannibalization_thresholds: Optional[GscQueryCannibalizationThresholds] = None,
+        site_crawl: Optional[SiteCrawlResult] = None,
+    ) -> SynthesisReport:
         if not url.startswith("http://") and not url.startswith("https://"):
             url = "https://" + url
         parsed = urlparse(url)
@@ -535,9 +561,82 @@ class IntelligenceSynthesizer:
                 start_date=gsc_start_date,
                 end_date=gsc_end_date,
                 data_state=gsc_data_state,
-                dimensions=gsc_dimensions
+                dimensions=gsc_dimensions,
+                search_type=gsc_search_type,
+                device_filter=gsc_device,
+                country_filter=gsc_country,
             )
             report.search_console_intelligence = gsc_provider.enrich(url, report.remediation_records)
+
+            # Milestone 5: GSC Query-Split Cannibalization Analysis (reuses read-only provider)
+            try:
+                gsc_dataset = gsc_provider.fetch_cannibalization_dataset(include_property_summary=True)
+            except Exception as exc:
+                gsc_dataset = None
+                report.gsc_cannibalization_intelligence = GscCannibalizationEvidence(
+                    status=GscCannibalizationStatus.ERROR,
+                    property_url=gsc_property,
+                    property_scope=unified_host_canonical.gsc_property_scope if unified_host_canonical else None,
+                    error_message=f"GSC query-split dataset retrieval failed: {exc}",
+                )
+
+            if isinstance(gsc_dataset, GscSearchAnalyticsDataset):
+                comp_dataset = None
+                if gsc_compare_start_date and gsc_compare_end_date:
+                    try:
+                        raw_comp = gsc_provider.fetch_cannibalization_dataset(
+                            start_date=gsc_compare_start_date,
+                            end_date=gsc_compare_end_date,
+                            include_property_summary=False,
+                        )
+                        if isinstance(raw_comp, GscSearchAnalyticsDataset):
+                            comp_dataset = raw_comp
+                    except Exception:
+                        comp_dataset = None
+
+                gsc_cann = GscQueryCannibalizationAnalyzer.analyze(
+                    dataset=gsc_dataset,
+                    property_url=gsc_property,
+                    target_url=url,
+                    site_crawl=site_crawl or report.site_crawl,
+                    on_page=unified_on_page,
+                    host_canonical=unified_host_canonical,
+                    meta_consistency=unified_meta_consistency,
+                    raw_html=_raw_html,
+                    comparison_dataset=comp_dataset,
+                    thresholds=gsc_cannibalization_thresholds,
+                )
+                report.gsc_cannibalization_intelligence = gsc_cann
+                GscQueryCannibalizationAnalyzer.cache_datasets_for_report(report, gsc_dataset, comp_dataset)
+
+                report.provenance.append(EvidenceProvenanceTag(
+                    finding=(
+                        f"GSC Query-Split Cannibalization ({gsc_cann.status.value}): "
+                        f"{gsc_cann.total_queries_evaluated} queries evaluated, "
+                        f"{gsc_cann.multi_page_queries_count} multi-page"
+                    ),
+                    source_file=f"Google Search Console ({gsc_property}, {gsc_start_date}..{gsc_end_date}, type={gsc_search_type}, state={gsc_data_state})",
+                    engine="gsc_query_cannibalization_analyzer",
+                    evidence_snippet=f"Provenance: FIRST_PARTY_SEARCH_CONSOLE; Classifications: {gsc_cann.classification_counts}",
+                    confidence="high" if gsc_cann.status == GscCannibalizationStatus.AVAILABLE else "medium",
+                ))
+
+                for qf in gsc_cann.findings:
+                    if qf.classification in (
+                        GscQueryCannibalizationClassification.LIKELY_INTENT_OVERLAP,
+                        GscQueryCannibalizationClassification.POSSIBLE_URL_DOMINANCE_SHIFT,
+                    ):
+                        report.prioritized_actions.append(PrioritizedAction(
+                            level=qf.severity if qf.severity in ("HIGH", "MEDIUM") else "MEDIUM",
+                            title=f"Review GSC Query Split ({qf.classification.value}): '{qf.raw_query}'",
+                            finding=(
+                                f"Query '{qf.raw_query}' received {qf.total_impressions:,} impressions across "
+                                f"{qf.distinct_canonical_candidate_pages} canonical candidate page(s): "
+                                f"{', '.join(qf.canonical_url_identities[:3])}."
+                            ),
+                            rationale=qf.analyses[0] if qf.analyses else qf.recommended_next_action,
+                            engine_confidence=f"{qf.confidence} (FIRST_PARTY_SEARCH_CONSOLE + RankIntel metadata)",
+                        ))
             
         return report
 

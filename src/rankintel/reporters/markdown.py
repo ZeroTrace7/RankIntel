@@ -1621,6 +1621,93 @@ class MarkdownReporter:
                     lines.append(f"| {q} | {p} | {r.get('clicks', 0):,} | {r.get('impressions', 0):,} | {r.get('ctr', 0.0):.4f} | {r.get('position', 0.0):.1f} | {r.get('dataState', 'N/A')} |")
             lines.append("\n")
 
+        if getattr(report, "gsc_cannibalization_intelligence", None):
+            gc = report.gsc_cannibalization_intelligence
+            lines.append("## 🔎 GSC QUERY-SPLIT CANNIBALIZATION INTELLIGENCE")
+            lines.append(f"- **Status:** `{gc.status.value}` | **Provenance:** `{gc.provenance}`")
+            lines.append(f"- **Property:** `{gc.property_url or 'N/A'}`")
+            if gc.property_scope:
+                lines.append(f"- **Property Scope Validation:** `{gc.property_scope.scope_status}` (`{gc.property_scope.property_type}`; host mismatch: `{gc.property_scope.gsc_host_mismatch}`)")
+            if gc.retrieval_metadata:
+                rm = gc.retrieval_metadata
+                lines.append(
+                    f"- **Date Range:** `{rm.start_date}` to `{rm.end_date}` | **Search Type:** `{rm.search_type}` | **Data State:** `{rm.data_state}`"
+                )
+                lines.append(
+                    f"- **Retrieval & Completeness:** {rm.returned_rows} rows across {rm.pages_fetched} API page(s) | "
+                    f"Pagination Completed: `{rm.pagination_completed}` | Detail Completeness: `{rm.query_page_detail_completeness}` | "
+                    f"Partial Evidence: `{gc.is_partial_evidence}`"
+                )
+                if rm.impression_coverage_ratio is not None:
+                    lines.append(
+                        f"- **Property vs Page/Query Impression Coverage:** {rm.page_query_total_impressions:,} / "
+                        f"{rm.property_query_summary_total_impressions:,} ({rm.impression_coverage_ratio:.1%})"
+                    )
+            if gc.error_message:
+                lines.append(f"- **Error / Blocker:** {gc.error_message}")
+            if gc.operator_action_required:
+                lines.append(f"- **Operator Action Required:** {gc.operator_action_required}")
+
+            for fact in gc.facts:
+                lines.append(f"- **FACT:** {fact}")
+            for meas in gc.observed_measurements:
+                lines.append(f"- **OBSERVED MEASUREMENT:** {meas}")
+            for an in gc.analyses:
+                lines.append(f"- **ANALYSIS:** {an}")
+            for unk in gc.unknowns:
+                lines.append(f"- **UNKNOWN:** {unk}")
+            for unav in gc.unavailable_items:
+                lines.append(f"- **UNAVAILABLE:** {unav}")
+            for rec in gc.recommendations:
+                lines.append(f"- **RECOMMENDATION (Advisory):** {rec}")
+
+            if gc.completeness_disclosures:
+                lines.append("\n### ⚠️ Data Quality & API Completeness Disclosures")
+                for disc in gc.completeness_disclosures:
+                    lines.append(f"- {disc}")
+
+            if gc.findings:
+                lines.append("\n### 📊 Query-Split Classification Summary")
+                lines.append("| Raw Query | Classification | Canonical Pages | Impressions | Clicks | CTR | Avg Pos | Dominant Page | Confidence | Completeness |")
+                lines.append("|---|---|---:|---:|---:|---:|---:|---|---|---|")
+                for qf in gc.findings[:25]:
+                    pos_s = f"{qf.weighted_average_position:.1f}" if qf.weighted_average_position is not None else "N/A"
+                    dom_s = f"`{qf.dominant_page}`" if qf.dominant_page else "None"
+                    lines.append(
+                        f"| {qf.raw_query} | `{qf.classification.value}` | {qf.distinct_canonical_candidate_pages} | "
+                        f"{qf.total_impressions:,} | {qf.total_clicks:,} | {qf.overall_ctr:.2%} | {pos_s} | "
+                        f"{dom_s} | {qf.confidence} | {qf.data_completeness} |"
+                    )
+
+                notable = [
+                    qf for qf in gc.findings
+                    if qf.classification.value in (
+                        "LIKELY_INTENT_OVERLAP",
+                        "POSSIBLE_URL_DOMINANCE_SHIFT",
+                        "POTENTIAL_QUERY_COMPETITION",
+                        "NORMAL_MULTI_PAGE_VISIBILITY",
+                    )
+                ][:10]
+                if notable:
+                    lines.append("\n### 🔍 Detailed Query-Split Findings")
+                    for qf in notable:
+                        lines.append(f"#### [{qf.classification.value}] `{qf.raw_query}` (normalized: `{qf.normalized_query}`)")
+                        lines.append(f"- **Confidence / Severity:** {qf.confidence} / {qf.severity} | **Data Completeness:** {qf.data_completeness}")
+                        for f_item in qf.facts:
+                            lines.append(f"- **FACT:** {f_item}")
+                        for m_item in qf.observed_measurements:
+                            lines.append(f"- **OBSERVED MEASUREMENT:** {m_item}")
+                        for a_item in qf.analyses:
+                            lines.append(f"- **ANALYSIS:** {a_item}")
+                        for u_item in qf.unknowns:
+                            lines.append(f"- **UNKNOWN:** {u_item}")
+                        for l_item in qf.limitations:
+                            lines.append(f"- **LIMITATION:** {l_item}")
+                        if qf.recommended_next_action:
+                            lines.append(f"- **RECOMMENDATION:** {qf.recommended_next_action}")
+                        lines.append("")
+            lines.append("")
+
         if report.external_intelligence:
             lines.append("## ☁️ CONTROLLED OPENSEO EXTERNAL INTELLIGENCE")
             lines.append(f"- **Provider:** {report.external_intelligence.provider}")

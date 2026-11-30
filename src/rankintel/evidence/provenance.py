@@ -571,4 +571,20 @@ class ProvenanceTagger:
                 confidence="high",
             ))
 
+        # 25. GSC Query-Split Cannibalization (Milestone 5)
+        gsc_cann_res = engine_results.get("gsc_query_cannibalization_analyzer")
+        if gsc_cann_res and gsc_cann_res.gsc_cannibalization:
+            gc_ev = gsc_cann_res.gsc_cannibalization
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"GSC Query-Split Cannibalization ({gc_ev.status.value}): "
+                    f"{gc_ev.total_queries_evaluated} queries evaluated, "
+                    f"{gc_ev.multi_page_queries_count} multi-page queries"
+                ),
+                source_file="Google Search Console Search Analytics API + RankIntel Crawl/Metadata Evidence",
+                engine="gsc_query_cannibalization_analyzer",
+                evidence_snippet=f"Provenance: {gc_ev.provenance}; Classifications: {gc_ev.classification_counts}",
+                confidence="high" if gc_ev.status.value == "AVAILABLE" else "medium",
+            ))
+
         return tags

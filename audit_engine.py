@@ -40,6 +40,15 @@ def run_audit(
     check_host_variants: bool = False,
     staging_mirrors: Optional[List[str]] = None,
     gsc_property: Optional[str] = None,
+    search_console: bool = False,
+    gsc_start_date: Optional[str] = None,
+    gsc_end_date: Optional[str] = None,
+    gsc_data_state: str = "final",
+    gsc_search_type: str = "web",
+    gsc_device: Optional[str] = None,
+    gsc_country: Optional[str] = None,
+    gsc_compare_start_date: Optional[str] = None,
+    gsc_compare_end_date: Optional[str] = None,
 ):
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -73,11 +82,26 @@ def run_audit(
     # Phase 2: Synthesize Intelligence
     with console.status("[bold cyan]Reconciling evidence, provenance, and detecting cross-engine conflicts...[/bold cyan]", spinner="dots"):
         synthesizer = IntelligenceSynthesizer()
+        synth_kwargs = {}
+        if search_console and gsc_property:
+            synth_kwargs = {
+                "gsc_property": gsc_property,
+                "gsc_start_date": gsc_start_date,
+                "gsc_end_date": gsc_end_date,
+                "gsc_data_state": gsc_data_state,
+                "gsc_search_type": gsc_search_type,
+                "gsc_device": gsc_device,
+                "gsc_country": gsc_country,
+                "gsc_compare_start_date": gsc_compare_start_date,
+                "gsc_compare_end_date": gsc_compare_end_date,
+            }
+        elif gsc_property:
+            synth_kwargs = {"gsc_scope_property": gsc_property}
         report = synthesizer.synthesize(
             url,
             engine_results,
             external_intelligence=external_intelligence,
-            gsc_scope_property=gsc_property,
+            **synth_kwargs,
         )
 
     # Optional: Deep Multi-Page Crawling
@@ -87,6 +111,9 @@ def run_audit(
             report.site_crawl = site_crawl
             if site_crawl and getattr(site_crawl, "meta_consistency_intelligence", None):
                 report.unified_meta_consistency = site_crawl.meta_consistency_intelligence
+            if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
+                from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
+                GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
 
     # Phase 3: Persist Audit Report
     if output_format == "json":
@@ -254,6 +281,14 @@ def run_audit(
             "Metadata Consistency",
             f"{mc_ev.status} ({mc_ev.indexable_pages_count}/{mc_ev.total_pages_inspected} indexable, {len(mc_ev.exact_duplicate_title_clusters)} dup-titles)",
             f"scope={mc_ev.scope} | findings={len(mc_ev.findings)}"
+        )
+
+    if getattr(report, "gsc_cannibalization_intelligence", None):
+        gc = report.gsc_cannibalization_intelligence
+        table.add_row(
+            "GSC Query-Split Cannibalization",
+            f"{gc.status.value} ({gc.total_queries_evaluated} queries, {gc.multi_page_queries_count} multi-page)",
+            f"overlap={gc.classification_counts.get('LIKELY_INTENT_OVERLAP', 0)} | shift={gc.classification_counts.get('POSSIBLE_URL_DOMINANCE_SHIFT', 0)}"
         )
 
     console.print(table)
@@ -589,9 +624,21 @@ if __name__ == "__main__":
     ext_intel = "--external-intelligence" in sys.argv
     no_browser = "--no-browser" in sys.argv
     check_host_variants = "--check-host-variants" in sys.argv
+    search_console = "--search-console" in sys.argv
 
     staging_mirrors_list: List[str] = []
-    consumed_opt_values: Set[str] = set() if False else set()
+    consumed_opt_values = set()
+
+    def _read_opt(name: str, default: Optional[str] = None) -> Optional[str]:
+        for idx, arg in enumerate(sys.argv[1:], start=1):
+            if arg == name and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
+                val = sys.argv[idx + 1]
+                consumed_opt_values.add(val)
+                return val
+            elif arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+        return default
+
     for idx, arg in enumerate(sys.argv[1:], start=1):
         if arg == "--staging-mirror" and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
             val = sys.argv[idx + 1]
@@ -605,13 +652,15 @@ if __name__ == "__main__":
                 if item.strip():
                     staging_mirrors_list.append(item.strip())
 
-    gsc_prop_opt = None
-    for idx, arg in enumerate(sys.argv[1:], start=1):
-        if arg == "--gsc-property" and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
-            gsc_prop_opt = sys.argv[idx + 1]
-            consumed_opt_values.add(gsc_prop_opt)
-        elif arg.startswith("--gsc-property="):
-            gsc_prop_opt = arg.split("=", 1)[1]
+    gsc_prop_opt = _read_opt("--gsc-property")
+    gsc_start_opt = _read_opt("--gsc-start-date")
+    gsc_end_opt = _read_opt("--gsc-end-date")
+    gsc_state_opt = _read_opt("--gsc-data-state", "final") or "final"
+    gsc_type_opt = _read_opt("--gsc-search-type", "web") or "web"
+    gsc_device_opt = _read_opt("--gsc-device")
+    gsc_country_opt = _read_opt("--gsc-country")
+    gsc_cmp_start_opt = _read_opt("--gsc-compare-start-date")
+    gsc_cmp_end_opt = _read_opt("--gsc-compare-end-date")
 
     ext_prov = None
     if "--external-providers" in sys.argv:
@@ -672,5 +721,14 @@ if __name__ == "__main__":
             check_host_variants=check_host_variants,
             staging_mirrors=staging_mirrors_list or None,
             gsc_property=gsc_prop_opt,
+            search_console=search_console,
+            gsc_start_date=gsc_start_opt,
+            gsc_end_date=gsc_end_opt,
+            gsc_data_state=gsc_state_opt,
+            gsc_search_type=gsc_type_opt,
+            gsc_device=gsc_device_opt,
+            gsc_country=gsc_country_opt,
+            gsc_compare_start_date=gsc_cmp_start_opt,
+            gsc_compare_end_date=gsc_cmp_end_opt,
         )
 

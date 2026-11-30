@@ -2784,6 +2784,202 @@ class SiteMetaConsistencyEvidence(BaseModel):
     limitations: List[str] = Field(default_factory=list)
 
 
+# ==============================================================================
+# Milestone 5 - GSC Query-Split Cannibalization Intelligence Models
+# ==============================================================================
+
+
+class GscCannibalizationStatus(str, Enum):
+    NOT_REQUESTED = "NOT_REQUESTED"
+    AVAILABLE = "AVAILABLE"
+    PARTIAL = "PARTIAL"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    UNAVAILABLE = "UNAVAILABLE"
+    AUTHORIZATION_REQUIRED = "AUTHORIZATION_REQUIRED"
+    PROPERTY_INACCESSIBLE = "PROPERTY_INACCESSIBLE"
+    QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+    ERROR = "ERROR"
+
+
+class GscQueryCannibalizationClassification(str, Enum):
+    SINGLE_CANONICAL_PAGE = "SINGLE_CANONICAL_PAGE"
+    NORMAL_MULTI_PAGE_VISIBILITY = "NORMAL_MULTI_PAGE_VISIBILITY"
+    POTENTIAL_QUERY_COMPETITION = "POTENTIAL_QUERY_COMPETITION"
+    LIKELY_INTENT_OVERLAP = "LIKELY_INTENT_OVERLAP"
+    POSSIBLE_URL_DOMINANCE_SHIFT = "POSSIBLE_URL_DOMINANCE_SHIFT"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    UNAVAILABLE_GSC_DATA = "UNAVAILABLE_GSC_DATA"
+
+
+class GscQueryCannibalizationThresholds(BaseModel):
+    """Explicit, configurable thresholds for GSC query-split cannibalization detection."""
+    min_query_impressions: int = 10
+    min_secondary_url_impressions: int = 3
+    min_secondary_impression_share: float = 0.15
+    dominant_page_min_share: float = 0.70
+    intent_overlap_similarity_threshold: float = 0.35
+    dominance_shift_min_share_delta: float = 0.25
+    dominance_shift_min_period_impressions: int = 10
+
+
+class GscQueryPagePerformance(BaseModel):
+    """Single Search Console query/page performance row with normalized & canonical mapping."""
+    raw_query: str
+    normalized_query: str = ""
+    raw_page_url: str
+    normalized_page_url: str = ""
+    canonical_url_identity: Optional[str] = None
+    clicks: int = 0
+    impressions: int = 0
+    ctr: float = 0.0
+    position: Optional[float] = None
+    date_range_start: str = ""
+    date_range_end: str = ""
+    search_type: str = "web"
+    data_state: str = "final"
+    device: Optional[str] = None
+    country: Optional[str] = None
+    indexability_status: str = "UNKNOWN"
+    excluded_from_competing_count: bool = False
+    exclusion_reason: Optional[str] = None
+
+
+class GscRetrievalMetadata(BaseModel):
+    """Metadata describing Search Console API retrieval, pagination, and completeness."""
+    property_url: str = ""
+    start_date: str = ""
+    end_date: str = ""
+    search_type: str = "web"
+    data_state: str = "final"
+    dimensions_requested: List[str] = Field(default_factory=lambda: ["query", "page"])
+    device_filter: Optional[str] = None
+    country_filter: Optional[str] = None
+    row_limit: int = 25000
+    pages_fetched: int = 0
+    returned_rows: int = 0
+    pagination_completed: bool = False
+    response_truncated_or_partial: bool = False
+    property_query_summary_rows: int = 0
+    property_query_summary_total_impressions: int = 0
+    property_query_summary_total_clicks: int = 0
+    page_query_total_impressions: int = 0
+    page_query_total_clicks: int = 0
+    impression_coverage_ratio: Optional[float] = None
+    anonymized_or_unattributed_impressions: Optional[int] = None
+    query_page_detail_completeness: str = "UNAVAILABLE"
+    known_api_limitations: List[str] = Field(default_factory=list)
+    provenance: str = "FIRST_PARTY_SEARCH_CONSOLE"
+    retrieval_timestamp: str = ""
+
+
+class GscSearchAnalyticsDataset(BaseModel):
+    """Structured raw retrieval result from SearchConsoleProvider before cannibalization analysis."""
+    status: GscCannibalizationStatus = GscCannibalizationStatus.UNAVAILABLE
+    provenance: str = "FIRST_PARTY_SEARCH_CONSOLE"
+    rows: List[GscQueryPagePerformance] = Field(default_factory=list)
+    property_query_summary: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    retrieval_metadata: GscRetrievalMetadata = Field(default_factory=GscRetrievalMetadata)
+    error_message: Optional[str] = None
+    operator_action_required: Optional[str] = None
+
+
+class QueryPageDistribution(BaseModel):
+    """Per-canonical-candidate-page performance distribution for a query."""
+    canonical_url_identity: str
+    representative_url: str
+    raw_reported_urls: List[str] = Field(default_factory=list)
+    clicks: int = 0
+    impressions: int = 0
+    ctr: float = 0.0
+    average_position: Optional[float] = None
+    impression_share: float = 0.0
+    click_share: float = 0.0
+    is_dominant: bool = False
+    indexability_status: str = "UNKNOWN"
+    page_title: Optional[str] = None
+    h1_text: Optional[str] = None
+    meta_description: Optional[str] = None
+    service_category: Optional[str] = None
+    regional_tokens: List[str] = Field(default_factory=list)
+    intent_category: Optional[str] = None
+
+
+class QueryTemporalComparison(BaseModel):
+    """Temporal comparison across two equivalent GSC date windows for one query."""
+    period_a_start: str = ""
+    period_a_end: str = ""
+    period_b_start: str = ""
+    period_b_end: str = ""
+    temporal_resolution_status: str = "INSUFFICIENT_EVIDENCE"
+    period_a_dominant_url: Optional[str] = None
+    period_b_dominant_url: Optional[str] = None
+    dominant_page_shifted: bool = False
+    persistence_classification: str = "INSUFFICIENT_EVIDENCE"
+    url_deltas: List[Dict[str, Any]] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+
+
+class QueryCannibalizationFinding(BaseModel):
+    """Explainable per-query GSC cannibalization finding with epistemic partitioning."""
+    finding_id: str
+    raw_query: str
+    normalized_query: str
+    raw_query_variants: List[str] = Field(default_factory=list)
+    classification: GscQueryCannibalizationClassification
+    affected_urls: List[str] = Field(default_factory=list)
+    canonical_url_identities: List[str] = Field(default_factory=list)
+    excluded_non_competing_urls: List[Dict[str, str]] = Field(default_factory=list)
+    distinct_canonical_candidate_pages: int = 0
+    total_clicks: int = 0
+    total_impressions: int = 0
+    overall_ctr: float = 0.0
+    weighted_average_position: Optional[float] = None
+    dominant_page: Optional[str] = None
+    page_distributions: List[QueryPageDistribution] = Field(default_factory=list)
+    date_range_start: str = ""
+    date_range_end: str = ""
+    search_type: str = "web"
+    data_state: str = "final"
+    supporting_metadata_evidence: Dict[str, Any] = Field(default_factory=dict)
+    temporal_comparison: Optional[QueryTemporalComparison] = None
+    confidence: str = "LOW"
+    severity: str = "INFO"
+    data_completeness: str = "PARTIAL"
+    limitations: List[str] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    recommended_next_action: str = ""
+    provenance: str = "FIRST_PARTY_SEARCH_CONSOLE"
+
+
+class GscCannibalizationEvidence(BaseModel):
+    """Top-level Milestone 5 GSC query-split cannibalization assessment."""
+    status: GscCannibalizationStatus = GscCannibalizationStatus.NOT_REQUESTED
+    provenance: str = "FIRST_PARTY_SEARCH_CONSOLE"
+    property_url: Optional[str] = None
+    property_scope: Optional[GscPropertyScopeResult] = None
+    retrieval_metadata: Optional[GscRetrievalMetadata] = None
+    temporal_retrieval_metadata: Optional[GscRetrievalMetadata] = None
+    thresholds: GscQueryCannibalizationThresholds = Field(default_factory=GscQueryCannibalizationThresholds)
+    total_queries_evaluated: int = 0
+    multi_page_queries_count: int = 0
+    classification_counts: Dict[str, int] = Field(default_factory=dict)
+    findings: List[QueryCannibalizationFinding] = Field(default_factory=list)
+    excluded_alias_or_non_indexable_rows: int = 0
+    is_partial_evidence: bool = True
+    completeness_disclosures: List[str] = Field(default_factory=list)
+    operator_action_required: Optional[str] = None
+    error_message: Optional[str] = None
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    unavailable_items: List[str] = Field(default_factory=list)
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -2815,6 +3011,7 @@ class EngineResult(BaseModel):
     external_visibility: Optional[ExternalVisibilityEvidence] = None
     host_canonical: Optional[HostCanonicalMatrixEvidence] = None
     meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
+    gsc_cannibalization: Optional[GscCannibalizationEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -2871,6 +3068,7 @@ class ExternalValidationState(str, Enum):
     NOT_REQUESTED = "NOT_REQUESTED"
     AVAILABLE = "AVAILABLE"
     UNAVAILABLE = "UNAVAILABLE"
+    AUTHORIZATION_REQUIRED = "AUTHORIZATION_REQUIRED"
     ERROR = "ERROR"
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
@@ -2917,6 +3115,7 @@ class SynthesisReport(BaseModel):
     
     external_intelligence: Optional[ExternalIntelligenceResult] = None
     search_console_intelligence: Optional[ExternalIntelligenceResult] = None
+    gsc_cannibalization_intelligence: Optional[GscCannibalizationEvidence] = None
     # Unified reconciled states
     unified_on_page: OnPageEvidence = Field(default_factory=OnPageEvidence)
     unified_robots: RobotsEvidence = Field(default_factory=RobotsEvidence)

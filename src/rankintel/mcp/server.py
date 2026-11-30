@@ -40,6 +40,14 @@ def rankintel_audit(
     check_host_variants: bool = False,
     staging_mirrors: Optional[List[str]] = None,
     gsc_scope_only: bool = True,
+    gsc_start_date: Optional[str] = None,
+    gsc_end_date: Optional[str] = None,
+    gsc_data_state: str = "final",
+    gsc_search_type: str = "web",
+    gsc_device: Optional[str] = None,
+    gsc_country: Optional[str] = None,
+    gsc_compare_start_date: Optional[str] = None,
+    gsc_compare_end_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Run full multi-engine SEO, GEO citability, Trust Stack, and CWV performance audit on a URL.
@@ -73,10 +81,23 @@ def rankintel_audit(
             synth_kwargs["gsc_scope_property"] = gsc_property
         else:
             synth_kwargs["gsc_property"] = gsc_property
+            synth_kwargs["gsc_start_date"] = gsc_start_date
+            synth_kwargs["gsc_end_date"] = gsc_end_date
+            synth_kwargs["gsc_data_state"] = gsc_data_state
+            synth_kwargs["gsc_search_type"] = gsc_search_type
+            synth_kwargs["gsc_device"] = gsc_device
+            synth_kwargs["gsc_country"] = gsc_country
+            synth_kwargs["gsc_compare_start_date"] = gsc_compare_start_date
+            synth_kwargs["gsc_compare_end_date"] = gsc_compare_end_date
     report = synthesizer.synthesize(url, results, **synth_kwargs)
 
     if deep_crawl:
         report.site_crawl = collector.seo_engine.crawl_site(url, max_pages=max_pages)
+        if report.site_crawl and getattr(report.site_crawl, "meta_consistency_intelligence", None):
+            report.unified_meta_consistency = report.site_crawl.meta_consistency_intelligence
+        if report.site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
+            from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
+            GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, report.site_crawl)
 
     return {
         "url": report.url,
@@ -203,6 +224,16 @@ def rankintel_audit(
             "findings_count": len(report.unified_meta_consistency.findings),
         } if getattr(report, "unified_meta_consistency", None) else None,
         "meta_consistency_intelligence": report.unified_meta_consistency.model_dump() if getattr(report, "unified_meta_consistency", None) else None,
+        "gsc_cannibalization_summary": {
+            "status": report.gsc_cannibalization_intelligence.status.value,
+            "property_url": report.gsc_cannibalization_intelligence.property_url,
+            "total_queries_evaluated": report.gsc_cannibalization_intelligence.total_queries_evaluated,
+            "multi_page_queries_count": report.gsc_cannibalization_intelligence.multi_page_queries_count,
+            "classification_counts": report.gsc_cannibalization_intelligence.classification_counts,
+            "is_partial_evidence": report.gsc_cannibalization_intelligence.is_partial_evidence,
+            "operator_action_required": report.gsc_cannibalization_intelligence.operator_action_required,
+        } if getattr(report, "gsc_cannibalization_intelligence", None) else None,
+        "gsc_cannibalization_intelligence": report.gsc_cannibalization_intelligence.model_dump() if getattr(report, "gsc_cannibalization_intelligence", None) else None,
     }
 
 @mcp.tool
