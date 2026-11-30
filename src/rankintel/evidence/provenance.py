@@ -82,13 +82,34 @@ class ProvenanceTagger:
 
         # 4. TTFB & Performance Telemetry
         if perf and perf.performance:
+            p_ev = perf.performance
+            source_file_map = {
+                "pagespeed_crux_field": "PageSpeed Insights (CrUX 75th-percentile field telemetry)",
+                "pagespeed_lighthouse_lab": "PageSpeed Insights (Lighthouse lab simulation)",
+                "playwright_lab": "Playwright Chromium lab (375x812 mobile & 1440x900 desktop)",
+                "local_probe": "Local HTTP TTFB probe",
+                "unavailable": "Performance telemetry unavailable",
+            }
             tags.append(EvidenceProvenanceTag(
-                finding=f"TTFB Latency: {perf.performance.ttfb_ms:.0f}ms",
-                source_file="HTTP response probe",
+                finding=f"TTFB Latency: {p_ev.ttfb_ms:.0f}ms ({p_ev.inp_status})",
+                source_file=source_file_map.get(p_ev.source, "HTTP response probe"),
                 engine="performance_engine",
-                evidence_snippet=f"Telemetry Source: {perf.performance.source}",
-                confidence="high" if perf.performance.source.startswith("pagespeed") else "medium"
+                evidence_snippet=f"Telemetry Source: {p_ev.source}; PSI: {p_ev.psi_status or 'n/a'}",
+                confidence="high" if p_ev.source.startswith("pagespeed") else "medium"
             ))
+            for vp_name, vp_ev in [("mobile", p_ev.playwright_lab_mobile), ("desktop", p_ev.playwright_lab_desktop)]:
+                if vp_ev is not None:
+                    tags.append(EvidenceProvenanceTag(
+                        finding=(
+                            f"Playwright Lab ({vp_name} {vp_ev.viewport_width}x{vp_ev.viewport_height}): "
+                            f"status={vp_ev.status.value}, LCP={vp_ev.lcp_ms}ms, CLS={vp_ev.cls}, "
+                            f"FCP={vp_ev.fcp_ms}ms, transfer={vp_ev.total_transfer_bytes}B"
+                        ),
+                        source_file=f"Playwright {vp_ev.browser_name} ({vp_ev.cache_state}, {vp_ev.run_count} runs)",
+                        engine="performance_engine",
+                        evidence_snippet=f"Provenance: {vp_ev.provenance}; Throttling: {vp_ev.throttling_profile}",
+                        confidence="medium" if vp_ev.status.value in ("SUCCESS", "PARTIAL") else "low",
+                    ))
 
         # 5. GEO & llms.txt provenance
         if geo and geo.geo_aeo:

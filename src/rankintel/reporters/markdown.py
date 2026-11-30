@@ -61,24 +61,105 @@ class MarkdownReporter:
         perf = report.unified_performance
         lines.append("## ⚡ PERFORMANCE & CORE WEB VITALS TELEMETRY")
         src_labels = {
-            "pagespeed_crux_field": "🟢 CrUX Real-User Field Data (75th percentile)",
-            "pagespeed_lighthouse_lab": "🟡 Google Lighthouse Lab Simulation",
-            "local_probe": "⚪ Local Network TTFB Probe (no CrUX data)",
-            "local": "⚪ Local Network TTFB Probe (no CrUX data)"
+            "pagespeed_crux_field": "🟢 Real-user field data (CrUX 75th percentile)",
+            "pagespeed_lighthouse_lab": "🟡 Lighthouse lab data (synthetic simulation)",
+            "playwright_lab": "🔵 Playwright lab data (synthetic Chromium browser)",
+            "local_probe": "⚪ Local TTFB probe (HTTP server latency only)",
+            "local": "⚪ Local TTFB probe (HTTP server latency only)",
+            "unavailable": "🔴 Unavailable",
         }
-        lines.append(f"- **Telemetry Source:** {src_labels.get(perf.source, perf.source)}")
-        lines.append(f"- **Server Latency (TTFB):** {perf.ttfb_ms:.1f}ms")
-        if perf.lcp_ms:
-            lcp_label = "CrUX Real-User LCP (P75)" if perf.source == "pagespeed_crux_field" else "Lighthouse Lab LCP"
-            lines.append(f"- **{lcp_label}:** {perf.lcp_ms:.1f}ms")
-        if perf.cls is not None:
-            lines.append(f"- **Layout Shift (CLS):** {perf.cls:.3f}")
+        lines.append(f"- **Primary Telemetry Source:** {src_labels.get(perf.source, perf.source)}")
+        if perf.provenance:
+            lines.append(f"- **Provenance:** `{perf.provenance}`")
+        if perf.psi_status:
+            psi_desc = f"`{perf.psi_status}`" + (f" ({perf.psi_error_reason})" if perf.psi_error_reason else "")
+            lines.append(f"- **PageSpeed Insights (PSI) Status:** {psi_desc}")
+        lines.append(f"- **INP Field Data Status:** `{perf.inp_status}`" + (f" ({perf.inp_ms:.1f}ms)" if perf.inp_ms is not None else ""))
+
+        if perf.source == "pagespeed_crux_field":
+            lines.append(f"- **Real-user field data — TTFB (P75):** {perf.ttfb_ms:.1f}ms")
+            if perf.lcp_ms is not None:
+                lines.append(f"- **Real-user field data — LCP (P75):** {perf.lcp_ms:.1f}ms")
+            if perf.cls is not None:
+                lines.append(f"- **Real-user field data — CLS (P75):** {perf.cls:.3f}")
+            if perf.inp_ms is not None:
+                lines.append(f"- **Real-user field data — INP (P75):** {perf.inp_ms:.1f}ms")
+        elif perf.source == "pagespeed_lighthouse_lab":
+            lines.append(f"- **Lighthouse lab data — TTFB:** {perf.ttfb_ms:.1f}ms")
+            if perf.fcp_ms is not None:
+                lines.append(f"- **Lighthouse lab data — FCP:** {perf.fcp_ms:.1f}ms")
+            if perf.lcp_ms is not None:
+                lines.append(f"- **Lighthouse lab data — LCP:** {perf.lcp_ms:.1f}ms")
+            if perf.cls is not None:
+                lines.append(f"- **Lighthouse lab data — CLS:** {perf.cls:.3f}")
+            if perf.tbt_ms is not None:
+                lines.append(f"- **Lighthouse lab data — Total Blocking Time (TBT):** {perf.tbt_ms:.1f}ms *(diagnostic; NOT INP)*")
+        elif perf.source == "playwright_lab":
+            lines.append(f"- **Playwright lab data — Primary TTFB:** {perf.ttfb_ms:.1f}ms")
+            if perf.fcp_ms is not None:
+                lines.append(f"- **Playwright lab data — Primary FCP:** {perf.fcp_ms:.1f}ms")
+            if perf.lcp_ms is not None:
+                lines.append(f"- **Playwright lab data — Primary LCP:** {perf.lcp_ms:.1f}ms")
+            if perf.cls is not None:
+                lines.append(f"- **Playwright lab data — Primary CLS:** {perf.cls:.4f}")
+        else:
+            lines.append(f"- **Local TTFB probe — Server Latency (TTFB):** {perf.ttfb_ms:.1f}ms")
+
         if perf.metrics:
-            lines.append("\n| Metric | Value | Status | Target Threshold |")
-            lines.append("|---|---|---|---|")
+            lines.append("\n| Metric | Value | Status | Target Threshold | Source |")
+            lines.append("|---|---|---|---|---|")
             for m in perf.metrics:
                 m_icon = "🟢" if m.status == "GOOD" else ("🟡" if m.status == "NEEDS_IMPROVEMENT" else "🔴")
-                lines.append(f"| **{m.name}** | {m.value}{m.unit} | {m_icon} {m.status} | ≤{m.threshold_good}{m.unit} |")
+                lines.append(f"| **{m.name}** | {m.value}{m.unit} | {m_icon} {m.status} | ≤{m.threshold_good}{m.unit} | `{perf.source}` |")
+
+        # Explicit Playwright Lab Viewports (Mobile 375x812 & Desktop 1440x900)
+        for vp_label, vp in [("Mobile (375×812)", perf.playwright_lab_mobile), ("Desktop (1440×900)", perf.playwright_lab_desktop)]:
+            if vp is None:
+                continue
+            lines.append(f"\n### 🧪 Playwright Lab Telemetry — {vp_label}")
+            lines.append(f"- **Status:** `{vp.status.value}` | **Source:** `{vp.measurement_source}` (`{vp.provenance}`)")
+            lines.append(f"- **Browser Environment:** `{vp.browser_name}` {vp.browser_version or 'unknown'} | **Viewport:** `{vp.viewport_width}×{vp.viewport_height}` (DPR `{vp.device_scale_factor}`, mobile=`{vp.is_mobile}`)")
+            lines.append(f"- **Run Config:** `{vp.successful_runs}/{vp.run_count}` runs (`{vp.aggregation_method}`), cache=`{vp.cache_state}`, throttling=`{vp.throttling_profile}`")
+            if vp.observed_at:
+                lines.append(f"- **Observed At:** `{vp.observed_at}`")
+            if vp.http_status is not None:
+                lines.append(f"- **HTTP Status:** `{vp.http_status}`" + (f" (WAF Blocked: `{vp.waf_provider or 'detected'}`)" if vp.waf_blocked else ""))
+            if vp.error_message:
+                lines.append(f"- **Error / Block Detail:** {vp.error_message}")
+            if vp.status.value in ("SUCCESS", "PARTIAL"):
+                ttfb_s = f"{vp.ttfb_ms:.1f}ms" if vp.ttfb_ms is not None else "N/A"
+                fcp_s = f"{vp.fcp_ms:.1f}ms" if vp.fcp_ms is not None else "N/A"
+                lcp_s = f"{vp.lcp_ms:.1f}ms ({vp.lcp_status})" if vp.lcp_ms is not None else "N/A"
+                cls_s = f"{vp.cls:.4f} ({vp.cls_status})" if vp.cls is not None else "N/A"
+                lines.append(f"- **Core Rendering Metrics:** TTFB `{ttfb_s}` | FCP `{fcp_s}` | LCP `{lcp_s}` | CLS `{cls_s}`")
+                if vp.lcp_attribution:
+                    la = vp.lcp_attribution
+                    lines.append(
+                        f"- **LCP Attribution:** element=`{la.element_type or 'unknown'}` selector=`{la.selector or 'n/a'}`"
+                        + (f" resource=`{la.resource_url}`" if la.resource_url else "")
+                        + (f" size=`{la.resource_size_bytes:,}B`" if la.resource_size_bytes is not None else "")
+                        + (f" @ `{la.observation_timestamp_ms:.1f}ms`" if la.observation_timestamp_ms is not None else "")
+                    )
+                tot_b = f"{vp.total_transfer_bytes:,} bytes ({vp.total_transfer_bytes / 1024:.1f} KB)" if vp.total_transfer_bytes is not None else "N/A"
+                doc_b = f"{vp.document_transfer_bytes:,} bytes" if vp.document_transfer_bytes is not None else "N/A"
+                lines.append(f"- **Resource Transfer:** Total `{tot_b}` | Document `{doc_b}` | Resources `{vp.resource_count}` | Failed `{len(vp.failed_resources)}`")
+                if vp.largest_assets:
+                    top_str = ", ".join([f"`{a.resource_type}` {a.transfer_bytes or 0:,}B (`{a.url[:65]}`)" for a in vp.largest_assets[:3]])
+                    lines.append(f"- **Largest Assets:** {top_str}")
+                if vp.failed_resources:
+                    fail_str = ", ".join([f"`{fr.resource_type}` {fr.failure_reason} (`{fr.url[:60]}`)" for fr in vp.failed_resources[:5]])
+                    lines.append(f"- **Failed Resources:** {fail_str}")
+                if vp.critical_asset_issues:
+                    lines.append(f"- **Critical CSS/Font Issues:** {'; '.join(vp.critical_asset_issues[:4])}")
+            if vp.limitations:
+                lines.append(f"- **Limitations:** {'; '.join(vp.limitations[:3])}")
+
+        if getattr(perf, "findings", None):
+            lines.append("\n### 📋 Performance Findings")
+            for pf in perf.findings:
+                icon = "🔴" if pf.severity == "HIGH" else ("🟡" if pf.severity == "MEDIUM" else "ℹ️")
+                lines.append(f"- {icon} **[{pf.severity}] {pf.title}** (`{pf.provenance}`): {pf.description}")
+
         lines.append("")
 
         # Trust Stack (5-Layer E-E-A-T)

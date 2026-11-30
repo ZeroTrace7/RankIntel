@@ -56,6 +56,7 @@ from rankintel.models.schema import (
 )
 import asyncio
 import concurrent.futures
+import os
 from urllib.parse import urlparse
 
 
@@ -66,11 +67,16 @@ class EvidenceCollector:
         self,
         enable_external_visibility: bool = False,
         external_providers: Optional[List[str]] = None,
+        no_browser: Optional[bool] = None,
     ):
+        if no_browser is None:
+            self.no_browser = os.getenv("RANKINTEL_NO_BROWSER", "").lower() in ("1", "true", "yes")
+        else:
+            self.no_browser = bool(no_browser)
         self.seo_engine = SeoEngine()
         self.geo_engine = GeoOptimizerAdapter()  # wraps geo-optimizer-skill
         self.browser_engine = BrowserEngine()
-        self.performance_engine = PerformanceEngine()
+        self.performance_engine = PerformanceEngine(no_browser=self.no_browser)
         self.mcp_engine = McpEngine()
         self.image_engine = ImageEngine()
         self.accessibility_engine = AccessibilityEngine()
@@ -109,12 +115,16 @@ class EvidenceCollector:
         url: str,
         enable_external_visibility: Optional[bool] = None,
         external_providers: Optional[List[str]] = None,
+        no_browser: Optional[bool] = None,
     ) -> Dict[str, EngineResult]:
         """Run all engines on the target URL and collect raw evidence."""
         if enable_external_visibility is not None:
             self.external_visibility_engine.enabled = enable_external_visibility
         if external_providers is not None:
             self.external_visibility_engine.provider_names = external_providers
+        effective_no_browser = self.no_browser if no_browser is None else bool(no_browser)
+        if hasattr(self.performance_engine, "no_browser"):
+            self.performance_engine.no_browser = effective_no_browser
         results: Dict[str, EngineResult] = {}
 
         # 1. SEO Engine (advertools — robots, sitemap, static HTML)
@@ -127,9 +137,12 @@ class EvidenceCollector:
                 error_message=f"SEO engine failed: {e}",
             )
 
-        # 2. Browser Engine (crawl4ai AsyncWebCrawler — post-JS DOM + raw_html)
+        # 2. Browser Engine (crawl4ai AsyncWebCrawler — post-JS DOM + raw_html, or static fallback if no_browser)
         try:
-            results["browser_engine"] = self.browser_engine.execute_sync(url)
+            if effective_no_browser:
+                results["browser_engine"] = self.browser_engine._execute_httpx_fallback(url)
+            else:
+                results["browser_engine"] = self.browser_engine.execute_sync(url)
         except Exception as e:
             results["browser_engine"] = EngineResult(
                 engine_name="browser_engine",

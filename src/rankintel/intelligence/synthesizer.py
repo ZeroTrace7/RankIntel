@@ -601,6 +601,29 @@ class IntelligenceSynthesizer:
                 engine_confidence="HIGH"
             ))
 
+        # Lab Performance Findings (HIGH and MEDIUM only; INFO stays in telemetry/notes)
+        for pf in getattr(perf, "findings", []) or []:
+            if pf.severity in ("HIGH", "MEDIUM"):
+                rationale_map = {
+                    "LAB_LCP": "Slow Largest Contentful Paint delays primary content visibility in laboratory loads. Inspect the attributed LCP element, server TTFB, and render-blocking assets.",
+                    "LAB_CLS": "Elevated Cumulative Layout Shift indicates unexpected visual movement during loading. Reserve explicit dimensions for images, embeds, and dynamic containers.",
+                    "LAB_STYLESHEET": "Failed stylesheet requests can break page layout and block rendering.",
+                    "LAB_CRITICAL_RESOURCE": "Consistent critical resource failures degrade rendering completeness and reliability.",
+                    "LAB_EXCESSIVE_TRANSFER": "Large measured byte payloads increase load times, especially on constrained connections.",
+                    "LAB_OVERSIZED_IMAGE": "Images substantially larger than their rendered dimensions waste transfer bytes and decode time.",
+                }
+                rationale = next(
+                    (msg for prefix, msg in rationale_map.items() if pf.code.startswith(prefix)),
+                    "Evidence-backed laboratory performance bottleneck detected during browser measurement.",
+                )
+                actions.append(PrioritizedAction(
+                    level=pf.severity,
+                    title=pf.title,
+                    finding=pf.description,
+                    rationale=rationale,
+                    engine_confidence=f"MEDIUM ({pf.provenance} synthetic lab measurement)",
+                ))
+
         # GEO llms.txt
         if not geo.llms_txt_found:
             actions.append(PrioritizedAction(

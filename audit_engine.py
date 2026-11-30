@@ -36,6 +36,7 @@ def run_audit(
     external_ai: bool = False,
     external_providers: Optional[str] = None,
     external_intelligence: bool = False,
+    no_browser: bool = False,
 ):
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -55,6 +56,7 @@ def run_audit(
         collector = EvidenceCollector(
             enable_external_visibility=external_ai,
             external_providers=providers_list,
+            no_browser=no_browser,
         )
         engine_results = collector.collect(
             url,
@@ -114,6 +116,26 @@ def run_audit(
         f"{report.unified_performance.ttfb_ms:.0f}ms",
         report.unified_performance.source
     )
+    perf_ev = report.unified_performance
+    if perf_ev.source == "playwright_lab":
+        mob = perf_ev.playwright_lab_mobile
+        desk = perf_ev.playwright_lab_desktop
+        mob_str = f"Mob LCP {mob.lcp_ms:.0f}ms / CLS {mob.cls:.3f}" if (mob and mob.lcp_ms is not None and mob.cls is not None) else f"Mob {mob.status.value if mob else 'N/A'}"
+        desk_str = f"Desk LCP {desk.lcp_ms:.0f}ms / CLS {desk.cls:.3f}" if (desk and desk.lcp_ms is not None and desk.cls is not None) else f"Desk {desk.status.value if desk else 'N/A'}"
+        table.add_row(
+            "Core Web Vitals (Playwright Lab)",
+            f"{mob_str} | {desk_str}",
+            f"playwright_lab ({perf_ev.inp_status})"
+        )
+    elif perf_ev.source in ("pagespeed_crux_field", "pagespeed_lighthouse_lab"):
+        lcp_s = f"{perf_ev.lcp_ms:.0f}ms" if perf_ev.lcp_ms is not None else "N/A"
+        cls_s = f"{perf_ev.cls:.3f}" if perf_ev.cls is not None else "N/A"
+        extra_s = f"INP {perf_ev.inp_ms:.0f}ms" if perf_ev.inp_ms is not None else (f"TBT {perf_ev.tbt_ms:.0f}ms" if perf_ev.tbt_ms is not None else perf_ev.inp_status)
+        table.add_row(
+            f"Core Web Vitals ({perf_ev.source})",
+            f"LCP {lcp_s} | CLS {cls_s} | {extra_s}",
+            perf_ev.provenance or perf_ev.source
+        )
     table.add_row(
         "AI Search Bot Status",
         f"{len([b for b in report.unified_robots.bot_access.values() if b.status == 'ALLOWED' and b.category == 'search'])} Search Bots Allowed",
@@ -532,6 +554,7 @@ if __name__ == "__main__":
     deep = "--deep-crawl" in sys.argv
     ext_ai = "--external-ai" in sys.argv
     ext_intel = "--external-intelligence" in sys.argv
+    no_browser = "--no-browser" in sys.argv
 
     ext_prov = None
     if "--external-providers" in sys.argv:
@@ -588,5 +611,6 @@ if __name__ == "__main__":
             external_ai=ext_ai,
             external_providers=ext_prov,
             external_intelligence=ext_intel,
+            no_browser=no_browser,
         )
 

@@ -49,7 +49,8 @@ def main():
 @click.option("--gsc-end-date", default=None, help="GSC end date (YYYY-MM-DD)")
 @click.option("--gsc-data-state", default="final", help="GSC data state ('final' or 'all')")
 @click.option("--gsc-dimensions", default="query,page", help="Comma-separated GSC dimensions")
-def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page"):
+@click.option("--no-browser", is_flag=True, default=False, help="Disable headless browser rendering and Playwright lab fallback")
+def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", no_browser: bool = False):
     """Run full multi-engine SEO, GEO, browser, and performance triangulation audit."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -68,6 +69,7 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
         collector = EvidenceCollector(
             enable_external_visibility=external_ai,
             external_providers=providers_list,
+            no_browser=no_browser,
         )
         engine_results = collector.collect(url)
 
@@ -157,6 +159,26 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
         f"{report.unified_performance.ttfb_ms:.0f}ms",
         report.unified_performance.source
     )
+    perf_ev = report.unified_performance
+    if perf_ev.source == "playwright_lab":
+        mob = perf_ev.playwright_lab_mobile
+        desk = perf_ev.playwright_lab_desktop
+        mob_str = f"Mob LCP {mob.lcp_ms:.0f}ms / CLS {mob.cls:.3f}" if (mob and mob.lcp_ms is not None and mob.cls is not None) else f"Mob {mob.status.value if mob else 'N/A'}"
+        desk_str = f"Desk LCP {desk.lcp_ms:.0f}ms / CLS {desk.cls:.3f}" if (desk and desk.lcp_ms is not None and desk.cls is not None) else f"Desk {desk.status.value if desk else 'N/A'}"
+        table.add_row(
+            "Core Web Vitals (Playwright Lab)",
+            f"{mob_str} | {desk_str}",
+            f"playwright_lab ({perf_ev.inp_status})"
+        )
+    elif perf_ev.source in ("pagespeed_crux_field", "pagespeed_lighthouse_lab"):
+        lcp_s = f"{perf_ev.lcp_ms:.0f}ms" if perf_ev.lcp_ms is not None else "N/A"
+        cls_s = f"{perf_ev.cls:.3f}" if perf_ev.cls is not None else "N/A"
+        extra_s = f"INP {perf_ev.inp_ms:.0f}ms" if perf_ev.inp_ms is not None else (f"TBT {perf_ev.tbt_ms:.0f}ms" if perf_ev.tbt_ms is not None else perf_ev.inp_status)
+        table.add_row(
+            f"Core Web Vitals ({perf_ev.source})",
+            f"LCP {lcp_s} | CLS {cls_s} | {extra_s}",
+            perf_ev.provenance or perf_ev.source
+        )
     table.add_row(
         "AI Search Bot Status",
         f"{len([b for b in report.unified_robots.bot_access.values() if b.status == 'ALLOWED' and b.category == 'search'])} Search Bots Allowed",

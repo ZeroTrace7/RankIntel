@@ -36,6 +36,7 @@ def rankintel_audit(
     external_ai: bool = False,
     external_providers: Optional[str] = None,
     gsc_property: Optional[str] = None,
+    no_browser: bool = False,
 ) -> Dict[str, Any]:
     """
     Run full multi-engine SEO, GEO citability, Trust Stack, and CWV performance audit on a URL.
@@ -51,6 +52,7 @@ def rankintel_audit(
     collector = EvidenceCollector(
         enable_external_visibility=external_ai,
         external_providers=providers_list,
+        no_browser=no_browser,
     )
     results = collector.collect(
         url,
@@ -74,7 +76,19 @@ def rankintel_audit(
         "trust_score": report.trust_score,
         "trust_grade": report.unified_trust.grade,
         "performance_score": report.performance_score,
+        "performance_source": report.unified_performance.source,
+        "performance_provenance": report.unified_performance.provenance,
+        "psi_status": report.unified_performance.psi_status,
         "ttfb_ms": report.unified_performance.ttfb_ms,
+        "fcp_ms": report.unified_performance.fcp_ms,
+        "lcp_ms": report.unified_performance.lcp_ms,
+        "cls": report.unified_performance.cls,
+        "inp_ms": report.unified_performance.inp_ms,
+        "tbt_ms": report.unified_performance.tbt_ms,
+        "inp_status": report.unified_performance.inp_status,
+        "playwright_lab_mobile": report.unified_performance.playwright_lab_mobile.model_dump() if report.unified_performance.playwright_lab_mobile else None,
+        "playwright_lab_desktop": report.unified_performance.playwright_lab_desktop.model_dump() if report.unified_performance.playwright_lab_desktop else None,
+        "performance_findings": [f.model_dump() for f in getattr(report.unified_performance, "findings", [])],
         "llms_txt_present": report.unified_geo.llms_txt_found,
         "engines_executed": report.engines_executed,
         "conflicts_detected": [c.model_dump() for c in report.conflicts_detected],

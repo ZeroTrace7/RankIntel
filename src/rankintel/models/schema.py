@@ -138,17 +138,134 @@ class PerformanceMetric(BaseModel):
     threshold_good: float
     threshold_poor: float
 
+
+class LabMeasurementStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+    ERROR = "ERROR"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    BLOCKED = "BLOCKED"
+
+
+class LabAssetSummary(BaseModel):
+    url: str
+    resource_type: str = "other"
+    transfer_bytes: Optional[int] = None
+    encoded_body_bytes: Optional[int] = None
+    decoded_body_bytes: Optional[int] = None
+    duration_ms: Optional[float] = None
+    status_code: Optional[int] = None
+    mime_type: Optional[str] = None
+    measurement_method: str = "unknown"
+
+
+class LabFailedResource(BaseModel):
+    url: str
+    resource_type: str = "other"
+    status_code: Optional[int] = None
+    failure_reason: str = ""
+    is_critical: bool = False
+
+
+class LabLcpAttribution(BaseModel):
+    element_type: Optional[str] = None
+    selector: Optional[str] = None
+    resource_url: Optional[str] = None
+    resource_size_bytes: Optional[int] = None
+    observation_timestamp_ms: Optional[float] = None
+
+
+class LabRunObservation(BaseModel):
+    run_index: int
+    observed_at: str
+    http_status: Optional[int] = None
+    ttfb_ms: Optional[float] = None
+    fcp_ms: Optional[float] = None
+    lcp_ms: Optional[float] = None
+    cls: Optional[float] = None
+    total_transfer_bytes: Optional[int] = None
+    document_transfer_bytes: Optional[int] = None
+    resource_count: int = 0
+    failed_resource_count: int = 0
+    status: LabMeasurementStatus = LabMeasurementStatus.SUCCESS
+    notes: List[str] = Field(default_factory=list)
+
+
+class PlaywrightLabViewportEvidence(BaseModel):
+    measurement_source: str = "playwright_lab"
+    provenance: str = "LAB_SYNTHETIC_BROWSER"
+    status: LabMeasurementStatus = LabMeasurementStatus.UNAVAILABLE
+    observed_at: Optional[str] = None
+    url: str = ""
+    final_url: Optional[str] = None
+    http_status: Optional[int] = None
+    waf_blocked: bool = False
+    waf_provider: Optional[str] = None
+    browser_name: str = "chromium"
+    browser_version: Optional[str] = None
+    viewport_width: int
+    viewport_height: int
+    device_scale_factor: float = 1.0
+    is_mobile: bool = False
+    user_agent: Optional[str] = None
+    run_count: int = 0
+    successful_runs: int = 0
+    aggregation_method: str = "median"
+    cache_state: str = "cold_fresh_context"
+    throttling_profile: str = "none (unthrottled_local_network_and_cpu)"
+    ttfb_ms: Optional[float] = None
+    fcp_ms: Optional[float] = None
+    lcp_ms: Optional[float] = None
+    lcp_status: Optional[str] = None
+    cls: Optional[float] = None
+    cls_status: Optional[str] = None
+    lcp_attribution: Optional[LabLcpAttribution] = None
+    total_transfer_bytes: Optional[int] = None
+    document_transfer_bytes: Optional[int] = None
+    resource_count: int = 0
+    largest_assets: List[LabAssetSummary] = Field(default_factory=list)
+    heavy_images_and_fonts: List[LabAssetSummary] = Field(default_factory=list)
+    failed_resources: List[LabFailedResource] = Field(default_factory=list)
+    critical_asset_issues: List[str] = Field(default_factory=list)
+    oversized_image_candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    resource_timing_summary: Dict[str, Any] = Field(default_factory=dict)
+    runs: List[LabRunObservation] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
+
+
+class PerformanceFinding(BaseModel):
+    code: str
+    severity: str  # HIGH, MEDIUM, INFO
+    title: str
+    description: str
+    provenance: str
+    viewport: Optional[str] = None
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+
+
 class PerformanceEvidence(BaseModel):
-    source: str = "local_probe"  # "pagespeed_crux_field", "pagespeed_lighthouse_lab", "local_probe"
+    source: str = "local_probe"  # "pagespeed_crux_field", "pagespeed_lighthouse_lab", "playwright_lab", "local_probe", "unavailable"
+    measurement_source: Optional[str] = None
+    provenance: Optional[str] = None
+    psi_status: Optional[str] = None
+    psi_error_reason: Optional[str] = None
     overall_performance_score: int = 0  # 0-100
     ttfb_ms: float = 0.0
     fcp_ms: Optional[float] = None
     lcp_ms: Optional[float] = None
     cls: Optional[float] = None
     inp_ms: Optional[float] = None
+    tbt_ms: Optional[float] = None
+    inp_status: str = "INP_FIELD_DATA_UNAVAILABLE"
+    playwright_lab_mobile: Optional[PlaywrightLabViewportEvidence] = None
+    playwright_lab_desktop: Optional[PlaywrightLabViewportEvidence] = None
     metrics: List[PerformanceMetric] = Field(default_factory=list)
+    findings: List[PerformanceFinding] = Field(default_factory=list)
     passed_audit: bool = True
     notes: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
 
 class SecurityStatus(str, Enum):
     PASS = "PASS"
