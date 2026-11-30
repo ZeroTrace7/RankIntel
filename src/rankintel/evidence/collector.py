@@ -32,6 +32,7 @@ from rankintel.engines.external_visibility_engine import ExternalVisibilityEngin
 from rankintel.analyzers.cannibalization_analyzer import CannibalizationAnalyzer
 from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
+from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
 from rankintel.models.schema import (
     EngineResult,
     SecurityStatus,
@@ -58,6 +59,8 @@ from rankintel.models.schema import (
     HostCanonicalMatrixEvidence,
     HostCanonicalStatus,
     SiteMetaConsistencyEvidence,
+    HreflangValidationEvidence,
+    HreflangValidationStatus,
 )
 import asyncio
 import concurrent.futures
@@ -938,6 +941,31 @@ class EvidenceCollector:
                 error_message=f"Meta consistency analyzer failed: {e}",
                 meta_consistency=SiteMetaConsistencyEvidence(
                     status="error",
+                    scope="single_page",
+                    limitations=[f"Evaluation failed: {e}"],
+                ),
+            )
+
+        # 24. Hreflang Validation Evaluation (Milestone 6) — Reuses collected HTML & response headers (zero extra HTTP requests)
+        try:
+            hl_ev = HreflangValidationAnalyzer.evaluate_page(
+                url=url,
+                raw_html=static_html or primary_html,
+                on_page=on_page_data if 'on_page_data' in locals() else None,
+                response_headers=headers if 'headers' in locals() else None,
+            )
+            results["hreflang_validation_analyzer"] = EngineResult(
+                engine_name="hreflang_validation_analyzer",
+                status="success" if hl_ev.status != HreflangValidationStatus.ERROR else "error",
+                hreflang_validation=hl_ev,
+            )
+        except Exception as e:
+            results["hreflang_validation_analyzer"] = EngineResult(
+                engine_name="hreflang_validation_analyzer",
+                status="error",
+                error_message=f"Hreflang validation analyzer failed: {e}",
+                hreflang_validation=HreflangValidationEvidence(
+                    status=HreflangValidationStatus.ERROR,
                     scope="single_page",
                     limitations=[f"Evaluation failed: {e}"],
                 ),

@@ -1199,6 +1199,13 @@ class SitemapDocumentRecord(BaseModel):
     error_message: Optional[str] = None
     depth: int = 0
 
+class SitemapHreflangAnnotation(BaseModel):
+    rel: str = "alternate"
+    hreflang: str = ""
+    href: str = ""
+    raw_tag: str = ""
+
+
 class SitemapUrlRecord(BaseModel):
     loc: str
     identity_url: str
@@ -1206,6 +1213,7 @@ class SitemapUrlRecord(BaseModel):
     lastmod: Optional[str] = None
     changefreq: Optional[str] = None
     priority: Optional[float] = None
+    hreflang_links: List[SitemapHreflangAnnotation] = Field(default_factory=list)
 
 class CrossSignalConflictType(str, Enum):
     SITEMAP_ROBOTS_BLOCKED = "SITEMAP_ROBOTS_BLOCKED"
@@ -2510,6 +2518,7 @@ class SiteCrawlResult(BaseModel):
     multimodal_agent_intelligence: Optional[SiteMultimodalAgentIntelligence] = None
     external_visibility_intelligence: Optional[SiteExternalVisibilityIntelligence] = None
     meta_consistency_intelligence: Optional[SiteMetaConsistencyEvidence] = None
+    hreflang_intelligence: Optional["HreflangValidationEvidence"] = None
 
 
 class HostCanonicalStatus(str, Enum):
@@ -2980,6 +2989,181 @@ class GscCannibalizationEvidence(BaseModel):
     unavailable_items: List[str] = Field(default_factory=list)
 
 
+# ==============================================================================
+# Milestone 6 - Hreflang Validation Engine Models
+# ==============================================================================
+
+
+class HreflangValidationStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+    BLOCKED = "BLOCKED"
+    ERROR = "ERROR"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+
+
+class HreflangSourceMethod(str, Enum):
+    HTML_HEAD = "HTML_HEAD"
+    HTTP_HEADER = "HTTP_HEADER"
+    XML_SITEMAP = "XML_SITEMAP"
+
+
+class HreflangClusterClassification(str, Enum):
+    CONFIRMED_HREFLANG_CLUSTER = "CONFIRMED_HREFLANG_CLUSTER"
+    POTENTIAL_LOCALIZED_VARIANT_CLUSTER = "POTENTIAL_LOCALIZED_VARIANT_CLUSTER"
+    SINGLE_LANGUAGE_SITE = "SINGLE_LANGUAGE_SITE"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+
+
+class HreflangFindingCode(str, Enum):
+    INVALID_LANGUAGE_CODE = "INVALID_LANGUAGE_CODE"
+    INVALID_REGION_CODE = "INVALID_REGION_CODE"
+    MALFORMED_LOCALE_SYNTAX = "MALFORMED_LOCALE_SYNTAX"
+    MISSING_SELF_REFERENCE = "MISSING_SELF_REFERENCE"
+    MISSING_RETURN_LINK = "MISSING_RETURN_LINK"
+    INVALID_ALTERNATE_URL = "INVALID_ALTERNATE_URL"
+    DUPLICATE_LOCALE = "DUPLICATE_LOCALE"
+    CONFLICTING_ALTERNATE_MAPPING = "CONFLICTING_ALTERNATE_MAPPING"
+    ALTERNATE_REDIRECT = "ALTERNATE_REDIRECT"
+    ALTERNATE_NOINDEX = "ALTERNATE_NOINDEX"
+    CANONICAL_LANGUAGE_CONFLICT = "CANONICAL_LANGUAGE_CONFLICT"
+    SITEMAP_HTML_DISAGREEMENT = "SITEMAP_HTML_DISAGREEMENT"
+    HTTP_HTML_DISAGREEMENT = "HTTP_HTML_DISAGREEMENT"
+    INVALID_X_DEFAULT = "INVALID_X_DEFAULT"
+    UNVERIFIED_ALTERNATE_TARGET = "UNVERIFIED_ALTERNATE_TARGET"
+    POTENTIAL_LOCALIZED_CLUSTER_WITHOUT_HREFLANG = "POTENTIAL_LOCALIZED_CLUSTER_WITHOUT_HREFLANG"
+    ANNOTATION_OUTSIDE_HEAD = "ANNOTATION_OUTSIDE_HEAD"
+
+
+class HreflangAnnotation(BaseModel):
+    source_url: str
+    source_method: HreflangSourceMethod
+    raw_hreflang: str
+    normalized_hreflang: str = ""
+    language_code: Optional[str] = None
+    region_code: Optional[str] = None
+    is_x_default: bool = False
+    raw_href: str = ""
+    resolved_href: Optional[str] = None
+    canonical_identity_href: Optional[str] = None
+    is_valid_locale: bool = True
+    locale_validation_error: Optional[str] = None
+    is_valid_url: bool = True
+    url_validation_error: Optional[str] = None
+    is_self_reference: bool = False
+    in_head: Optional[bool] = None
+    raw_source_snippet: str = ""
+    source_document: Optional[str] = None
+
+
+class HreflangAlternateTarget(BaseModel):
+    raw_href: str
+    resolved_url: Optional[str] = None
+    canonical_identity: Optional[str] = None
+    hreflang: str
+    is_cross_domain: bool = False
+    discovered_in_crawl: bool = False
+    reachability_status: str = "UNVERIFIED"  # REACHABLE_200, REDIRECTED, ERROR_4XX_5XX, BLOCKED, UNAVAILABLE, UNVERIFIED
+    http_status: Optional[int] = None
+    redirects_to: Optional[str] = None
+    is_noindex: Optional[bool] = None
+    indexability_status: str = "UNVERIFIED"
+    declared_canonical: Optional[str] = None
+    canonical_conflict: bool = False
+    canonical_conflict_note: Optional[str] = None
+    declared_html_lang: Optional[str] = None
+    language_agreement_status: str = "UNVERIFIED"
+    reciprocal_verified: Optional[bool] = None
+    source_methods: List[HreflangSourceMethod] = Field(default_factory=list)
+
+
+class HreflangPageEvidence(BaseModel):
+    url: str
+    canonical_identity: str
+    html_lang_attr: Optional[str] = None
+    indexability_status: str = "UNKNOWN"
+    declared_canonical: Optional[str] = None
+    headers_collected: bool = False
+    methods_observed: List[HreflangSourceMethod] = Field(default_factory=list)
+    annotations: List[HreflangAnnotation] = Field(default_factory=list)
+    has_self_reference: Optional[bool] = None
+    x_default_target: Optional[str] = None
+    targets: List[HreflangAlternateTarget] = Field(default_factory=list)
+    method_disagreements: List[str] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+
+
+class HreflangPairwiseLinkStatus(BaseModel):
+    source_url: str
+    source_hreflang: Optional[str] = None
+    target_url: str
+    target_hreflang: str
+    status: str  # MUTUAL_VALID, MISSING_RETURN_LINK, CONFLICTING_RETURN_LOCALE, TARGET_UNVERIFIED, TARGET_BLOCKED_OR_UNAVAILABLE
+    detail: str = ""
+
+
+class HreflangClusterEvidence(BaseModel):
+    cluster_id: str
+    classification: HreflangClusterClassification
+    pages: List[str] = Field(default_factory=list)
+    locales_observed: List[str] = Field(default_factory=list)
+    methods_observed: List[HreflangSourceMethod] = Field(default_factory=list)
+    x_default_url: Optional[str] = None
+    self_reference_complete: bool = False
+    reciprocal_complete: bool = False
+    valid_mutual_pairs_count: int = 0
+    missing_return_links_count: int = 0
+    unverified_pairs_count: int = 0
+    pairwise_relationships: List[HreflangPairwiseLinkStatus] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+
+
+class HreflangFinding(BaseModel):
+    finding_id: str
+    code: HreflangFindingCode
+    severity: str  # HIGH, MEDIUM, LOW, INFO
+    confidence: str  # HIGH, MEDIUM, LOW
+    evidence_nature: str  # FACT, OBSERVED_MEASUREMENT, ANALYSIS, UNKNOWN, UNAVAILABLE
+    title: str
+    description: str
+    affected_urls: List[str] = Field(default_factory=list)
+    source_methods: List[HreflangSourceMethod] = Field(default_factory=list)
+    source_evidence: Dict[str, Any] = Field(default_factory=dict)
+    limitations: List[str] = Field(default_factory=list)
+    recommended_action: str = ""
+
+
+class HreflangValidationEvidence(BaseModel):
+    status: HreflangValidationStatus = HreflangValidationStatus.NOT_APPLICABLE
+    scope: str = "single_page"  # single_page, site
+    classification: HreflangClusterClassification = HreflangClusterClassification.NOT_APPLICABLE
+    provenance: str = "hreflang_validation_analyzer"
+    pages_inspected: int = 0
+    pages_with_hreflang: int = 0
+    pages_with_headers_unavailable: int = 0
+    total_annotations_found: int = 0
+    methods_observed: List[HreflangSourceMethod] = Field(default_factory=list)
+    locales_observed: List[str] = Field(default_factory=list)
+    has_x_default: bool = False
+    x_default_urls: List[str] = Field(default_factory=list)
+    valid_mutual_pairs_count: int = 0
+    missing_return_links_count: int = 0
+    unverified_targets_count: int = 0
+    page_evidences: List[HreflangPageEvidence] = Field(default_factory=list)
+    clusters: List[HreflangClusterEvidence] = Field(default_factory=list)
+    findings: List[HreflangFinding] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    unavailable_items: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -3012,6 +3196,7 @@ class EngineResult(BaseModel):
     host_canonical: Optional[HostCanonicalMatrixEvidence] = None
     meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
     gsc_cannibalization: Optional[GscCannibalizationEvidence] = None
+    hreflang_validation: Optional[HreflangValidationEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -3143,6 +3328,7 @@ class SynthesisReport(BaseModel):
     unified_external_visibility: Optional[ExternalVisibilityEvidence] = None
     unified_host_canonical: Optional[HostCanonicalMatrixEvidence] = None
     unified_meta_consistency: Optional[SiteMetaConsistencyEvidence] = None
+    unified_hreflang: Optional[HreflangValidationEvidence] = None
 
     site_crawl: Optional[SiteCrawlResult] = None
     

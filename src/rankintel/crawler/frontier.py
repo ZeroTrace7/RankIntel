@@ -39,6 +39,8 @@ class CrawlFrontier:
         self.raw_link_encounters: int = 0
         self.discovered_in_scope_urls: Set[str] = set()
         self.pages_discovered: int = 0
+        self.sitemap_documents: Optional[List[Any]] = None
+        self.sitemap_urls: Optional[Dict[str, Any]] = None
 
     def add_url(
         self,
@@ -531,13 +533,20 @@ class CrawlFrontier:
                 from rankintel.sitemaps.fetcher import SitemapFetcher
                 from rankintel.analyzers.sitemap_reconciler import SitemapReconciler
 
-                sitemap_candidates = SitemapDiscovery.discover_sitemap_urls(
-                    base_url=self.base_url,
-                    fallback_to_standard_paths=True,
-                )
-                if sitemap_candidates:
-                    fetcher = SitemapFetcher(transport=self.transport)
-                    docs, urls = fetcher.fetch_sitemaps_sync(sitemap_candidates)
+                if self.sitemap_documents is not None or self.sitemap_urls is not None:
+                    docs = self.sitemap_documents or []
+                    urls = self.sitemap_urls or {}
+                else:
+                    sitemap_candidates = SitemapDiscovery.discover_sitemap_urls(
+                        base_url=self.base_url,
+                        fallback_to_standard_paths=True,
+                    )
+                    docs, urls = ([], {})
+                    if sitemap_candidates:
+                        fetcher = SitemapFetcher(transport=self.transport)
+                        docs, urls = fetcher.fetch_sitemaps_sync(sitemap_candidates)
+
+                if docs or urls:
                     SitemapReconciler.reconcile(
                         site_crawl=result,
                         sitemap_documents=docs,
@@ -546,5 +555,16 @@ class CrawlFrontier:
                     )
             except Exception:
                 pass
+
+        try:
+            from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
+            HreflangValidationAnalyzer.analyze_site(result)
+        except Exception as e:
+            from rankintel.models.schema import HreflangValidationEvidence, HreflangValidationStatus
+            result.hreflang_intelligence = HreflangValidationEvidence(
+                status=HreflangValidationStatus.ERROR,
+                scope="site",
+                analyses=[f"Hreflang validation failed during crawl aggregation: {e}"],
+            )
 
         return result

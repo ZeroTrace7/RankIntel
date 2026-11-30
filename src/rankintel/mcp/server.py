@@ -95,6 +95,12 @@ def rankintel_audit(
         report.site_crawl = collector.seo_engine.crawl_site(url, max_pages=max_pages)
         if report.site_crawl and getattr(report.site_crawl, "meta_consistency_intelligence", None):
             report.unified_meta_consistency = report.site_crawl.meta_consistency_intelligence
+        if report.site_crawl:
+            if not getattr(report.site_crawl, "hreflang_intelligence", None):
+                from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
+                HreflangValidationAnalyzer.analyze_site(report.site_crawl)
+            if getattr(report.site_crawl, "hreflang_intelligence", None):
+                report.unified_hreflang = report.site_crawl.hreflang_intelligence
         if report.site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
             from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
             GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, report.site_crawl)
@@ -234,6 +240,22 @@ def rankintel_audit(
             "operator_action_required": report.gsc_cannibalization_intelligence.operator_action_required,
         } if getattr(report, "gsc_cannibalization_intelligence", None) else None,
         "gsc_cannibalization_intelligence": report.gsc_cannibalization_intelligence.model_dump() if getattr(report, "gsc_cannibalization_intelligence", None) else None,
+        "hreflang_summary": {
+            "status": report.unified_hreflang.status.value,
+            "scope": report.unified_hreflang.scope,
+            "classification": report.unified_hreflang.classification.value,
+            "pages_inspected": report.unified_hreflang.pages_inspected,
+            "pages_with_hreflang": report.unified_hreflang.pages_with_hreflang,
+            "total_annotations_found": report.unified_hreflang.total_annotations_found,
+            "methods_observed": [m.value for m in report.unified_hreflang.methods_observed],
+            "locales_observed": report.unified_hreflang.locales_observed,
+            "has_x_default": report.unified_hreflang.has_x_default,
+            "valid_mutual_pairs_count": report.unified_hreflang.valid_mutual_pairs_count,
+            "missing_return_links_count": report.unified_hreflang.missing_return_links_count,
+            "unverified_targets_count": report.unified_hreflang.unverified_targets_count,
+            "findings_count": len(report.unified_hreflang.findings),
+        } if getattr(report, "unified_hreflang", None) else None,
+        "hreflang_validation": report.unified_hreflang.model_dump() if getattr(report, "unified_hreflang", None) else None,
     }
 
 @mcp.tool

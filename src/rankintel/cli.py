@@ -112,6 +112,12 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             report.site_crawl = site_crawl
             if site_crawl and getattr(site_crawl, "meta_consistency_intelligence", None):
                 report.unified_meta_consistency = site_crawl.meta_consistency_intelligence
+            if site_crawl:
+                if not getattr(site_crawl, "hreflang_intelligence", None):
+                    from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
+                    HreflangValidationAnalyzer.analyze_site(site_crawl)
+                if getattr(site_crawl, "hreflang_intelligence", None):
+                    report.unified_hreflang = site_crawl.hreflang_intelligence
             if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
                 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
                 GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
@@ -421,6 +427,18 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             "Metadata Consistency",
             f"{mc_ev.status} ({mc_ev.indexable_pages_count}/{mc_ev.total_pages_inspected} indexable, {len(mc_ev.exact_duplicate_title_clusters)} dup-titles)",
             f"scope={mc_ev.scope} | findings={len(mc_ev.findings)}"
+        )
+
+    hl_ev = (
+        report.site_crawl.hreflang_intelligence
+        if (report.site_crawl and getattr(report.site_crawl, "hreflang_intelligence", None))
+        else getattr(report, "unified_hreflang", None)
+    )
+    if hl_ev is not None:
+        table.add_row(
+            "Hreflang Validation",
+            f"{hl_ev.status.value} ({hl_ev.classification.value}, {hl_ev.total_annotations_found} annotations)",
+            f"scope={hl_ev.scope} | mutual={hl_ev.valid_mutual_pairs_count}, missing={hl_ev.missing_return_links_count}, findings={len(hl_ev.findings)}"
         )
 
     if getattr(report, "gsc_cannibalization_intelligence", None):

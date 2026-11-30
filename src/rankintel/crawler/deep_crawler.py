@@ -123,6 +123,8 @@ class AsyncDeepCrawler:
             fetcher = SitemapFetcher(transport=self.transport)
             # Use the ASYNC method — no blocking inside the async crawl path
             docs, sitemap_urls = await fetcher.fetch_sitemaps(sitemap_candidates)
+            frontier.sitemap_documents = docs
+            frontier.sitemap_urls = sitemap_urls
 
             enqueued_count = 0
             for identity_url, url_record in sitemap_urls.items():
@@ -290,7 +292,7 @@ class AsyncDeepCrawler:
 
             break
 
-        # Extract response headers, preserving multiple X-Robots-Tag if present
+        # Extract response headers, preserving multiple X-Robots-Tag and Link headers if present
         resp_headers: Dict[str, Any] = dict(resp.headers)
         if hasattr(resp.headers, "get_list"):
             x_robots = resp.headers.get_list("x-robots-tag")
@@ -298,6 +300,11 @@ class AsyncDeepCrawler:
                 resp_headers["x-robots-tag"] = x_robots
             elif len(x_robots) == 1:
                 resp_headers["x-robots-tag"] = x_robots[0]
+            link_headers = resp.headers.get_list("link")
+            if len(link_headers) > 1:
+                resp_headers["link"] = link_headers
+            elif len(link_headers) == 1:
+                resp_headers["link"] = link_headers[0]
 
         # Handle Redirects (3xx)
         if resp.status_code in (301, 302, 303, 307, 308):

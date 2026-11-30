@@ -22,6 +22,7 @@ from rankintel.analyzers.search_gap_analyzer import SearchGapAnalyzer
 from rankintel.analyzers.host_canonical_analyzer import HostCanonicalAndMirrorAnalyzer
 from rankintel.analyzers.meta_consistency_analyzer import SiteMetaConsistencyAnalyzer
 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
+from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
 
 __all__ = [
     "TrustEvaluator",
@@ -45,4 +46,5 @@ __all__ = [
     "HostCanonicalAndMirrorAnalyzer",
     "SiteMetaConsistencyAnalyzer",
     "GscQueryCannibalizationAnalyzer",
+    "HreflangValidationAnalyzer",
 ]

@@ -35,6 +35,7 @@ from rankintel.models.schema import (
     HostCanonicalStatus,
     HostCanonicalFinding,
     SiteMetaConsistencyEvidence,
+    HreflangValidationEvidence,
     GscCannibalizationEvidence,
     GscCannibalizationStatus,
     GscQueryCannibalizationClassification,
@@ -467,6 +468,14 @@ class IntelligenceSynthesizer:
             else None
         )
 
+        # 24. Hreflang Validation Reconciliation (Milestone 6)
+        hl_res = engine_results.get("hreflang_validation_analyzer")
+        unified_hreflang = (
+            hl_res.hreflang_validation
+            if (hl_res and hl_res.hreflang_validation)
+            else None
+        )
+
         # Build Prioritized Actions
         actions = self._build_prioritized_actions(
             unified_on_page,
@@ -484,6 +493,7 @@ class IntelligenceSynthesizer:
             internal_link=unified_internal_link,
             host_canonical=unified_host_canonical,
             meta_consistency=unified_meta_consistency,
+            hreflang=unified_hreflang,
         )
 
         # Generate Production Fixes — only when genuinely needed
@@ -540,6 +550,7 @@ class IntelligenceSynthesizer:
             unified_external_visibility=unified_external_visibility,
             unified_host_canonical=unified_host_canonical,
             unified_meta_consistency=unified_meta_consistency,
+            unified_hreflang=unified_hreflang,
             cloud_intelligence=cloud_intelligence,
             fixes=fixes
         )
@@ -691,6 +702,7 @@ class IntelligenceSynthesizer:
         internal_link: Optional[InternalLinkEvidence] = None,
         host_canonical: Optional[HostCanonicalMatrixEvidence] = None,
         meta_consistency: Optional[SiteMetaConsistencyEvidence] = None,
+        hreflang: Optional[HreflangValidationEvidence] = None,
     ) -> List[PrioritizedAction]:
         actions: List[PrioritizedAction] = []
 
@@ -934,6 +946,18 @@ class IntelligenceSynthesizer:
                         finding=mf.description,
                         rationale=f"Observed metadata consistency finding ({mf.code}; confidence: {mf.confidence}).",
                         engine_confidence=f"{mf.confidence.upper()} (Deterministic HTML metadata & canonical/robots inspection)"
+                    ))
+
+        # Hreflang Validation findings (HIGH / MEDIUM only; missing hreflang on single-language sites is NEVER flagged)
+        if hreflang and hreflang.findings:
+            for hf in hreflang.findings[:10]:
+                if hf.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=hf.severity,
+                        title=hf.title,
+                        finding=hf.description,
+                        rationale=hf.recommended_action or f"Hreflang validation finding ({hf.code.value}; confidence: {hf.confidence}).",
+                        engine_confidence=f"{hf.confidence} (Deterministic HTML, HTTP Link header & XML sitemap inspection)"
                     ))
 
         # Trust role-separation advisory (B2B consultancy vs accredited lab/cert body)

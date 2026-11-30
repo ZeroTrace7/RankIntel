@@ -587,4 +587,19 @@ class ProvenanceTagger:
                 confidence="high" if gc_ev.status.value == "AVAILABLE" else "medium",
             ))
 
+        # 26. Hreflang Validation (Milestone 6)
+        hl_res = engine_results.get("hreflang_validation_analyzer")
+        if hl_res and hl_res.hreflang_validation:
+            hl_ev = hl_res.hreflang_validation
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Hreflang Validation ({hl_ev.scope}): status={hl_ev.status.value}, "
+                    f"classification={hl_ev.classification.value}, annotations={hl_ev.total_annotations_found}"
+                ),
+                source_file="HTML <head>, HTTP Link headers, & XML Sitemaps",
+                engine="hreflang_validation_analyzer",
+                evidence_snippet=f"Methods: {[m.value for m in hl_ev.methods_observed]}; Locales: {hl_ev.locales_observed[:6]}",
+                confidence="high" if hl_ev.status.value in ("SUCCESS", "NOT_APPLICABLE") else "medium",
+            ))
+
         return tags

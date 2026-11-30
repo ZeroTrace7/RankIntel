@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from typing import List, Optional, Set, Tuple
 from bs4 import BeautifulSoup
 
-from rankintel.models.schema import SitemapFormat, SitemapUrlRecord
+from rankintel.models.schema import SitemapFormat, SitemapHreflangAnnotation, SitemapUrlRecord
 from rankintel.crawler.normalizer import UrlNormalizer
 
 HTML_INDICATORS = (
@@ -125,6 +125,7 @@ class SitemapParser:
                 lastmod = None
                 changefreq = None
                 priority = None
+                hreflang_links: List[SitemapHreflangAnnotation] = []
 
                 for child in url_elem:
                     ctag = cls._strip_ns(child.tag).lower()
@@ -140,6 +141,21 @@ class SitemapParser:
                             priority = float(val)
                         except ValueError:
                             pass
+                    elif ctag == "link":
+                        rel_val = (child.attrib.get("rel") or "").strip()
+                        rel_parts = [r.strip().lower() for r in rel_val.split() if r.strip()]
+                        hreflang_attr = child.attrib.get("hreflang")
+                        if "alternate" in rel_parts and hreflang_attr is not None:
+                            href_attr = (child.attrib.get("href") or "").strip()
+                            raw_tag = ET.tostring(child, encoding="unicode")
+                            hreflang_links.append(
+                                SitemapHreflangAnnotation(
+                                    rel=rel_val or "alternate",
+                                    hreflang=hreflang_attr.strip(),
+                                    href=href_attr,
+                                    raw_tag=raw_tag.strip(),
+                                )
+                            )
 
                 if loc and loc.startswith(("http://", "https://")):
                     identity = UrlNormalizer.get_url_identity(loc)
@@ -153,6 +169,7 @@ class SitemapParser:
                                 lastmod=lastmod,
                                 changefreq=changefreq,
                                 priority=priority,
+                                hreflang_links=hreflang_links,
                             )
                         )
         return records
@@ -220,6 +237,26 @@ class SitemapParser:
                                 except ValueError:
                                     pass
 
+                            hreflang_links: List[SitemapHreflangAnnotation] = []
+                            for ltag in u.find_all(lambda t: getattr(t, "name", "") in ("xhtml:link", "link")):
+                                rel_raw = ltag.get("rel", "")
+                                if isinstance(rel_raw, list):
+                                    rel_str = " ".join(str(x) for x in rel_raw)
+                                    rel_parts = [str(x).strip().lower() for x in rel_raw]
+                                else:
+                                    rel_str = str(rel_raw)
+                                    rel_parts = [r.strip().lower() for r in rel_str.split() if r.strip()]
+                                hl_attr = ltag.get("hreflang")
+                                if "alternate" in rel_parts and hl_attr is not None:
+                                    hreflang_links.append(
+                                        SitemapHreflangAnnotation(
+                                            rel=rel_str.strip() or "alternate",
+                                            hreflang=str(hl_attr).strip(),
+                                            href=str(ltag.get("href") or "").strip(),
+                                            raw_tag=str(ltag),
+                                        )
+                                    )
+
                             records.append(
                                 SitemapUrlRecord(
                                     loc=loc,
@@ -228,6 +265,7 @@ class SitemapParser:
                                     lastmod=lastmod,
                                     changefreq=changefreq,
                                     priority=priority,
+                                    hreflang_links=hreflang_links,
                                 )
                             )
             if records:

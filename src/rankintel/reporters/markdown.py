@@ -280,6 +280,57 @@ class MarkdownReporter:
                 lines.append("\n- **Metadata Limitations:** " + "; ".join(mc.limitations))
             lines.append("")
 
+        # Hreflang & Internationalization Validation (Milestone 6)
+        hl = (
+            report.site_crawl.hreflang_intelligence
+            if (report.site_crawl and getattr(report.site_crawl, "hreflang_intelligence", None))
+            else getattr(report, "unified_hreflang", None)
+        )
+        if hl is not None:
+            lines.append("## 🌍 HREFLANG & INTERNATIONALIZATION VALIDATION")
+            lines.append(f"- **Scope:** `{hl.scope}` | **Status:** `{hl.status.value}` | **Classification:** `{hl.classification.value}` | **Provenance:** `{hl.provenance}`")
+            lines.append(
+                f"- **Coverage:** {hl.pages_inspected} page(s) inspected, {hl.pages_with_hreflang} with hreflang, "
+                f"{hl.total_annotations_found} annotation(s) | Methods: `{', '.join(m.value for m in hl.methods_observed) or 'None'}`"
+            )
+            lines.append(
+                f"- **Locales & Fallback:** Locales=`{', '.join(hl.locales_observed) or 'None'}` | "
+                f"`x-default` Present=`{hl.has_x_default}` | "
+                f"Mutual Pairs=`{hl.valid_mutual_pairs_count}`, Missing Return Links=`{hl.missing_return_links_count}`, Unverified Targets=`{hl.unverified_targets_count}`"
+            )
+            for fact in hl.facts:
+                lines.append(f"- **FACT:** {fact}")
+            for meas in hl.observed_measurements:
+                lines.append(f"- **OBSERVED MEASUREMENT:** {meas}")
+            for an in hl.analyses:
+                lines.append(f"- **ANALYSIS:** {an}")
+            for unk in hl.unknowns:
+                lines.append(f"- **UNKNOWN:** {unk}")
+            for unav in hl.unavailable_items:
+                lines.append(f"- **UNAVAILABLE:** {unav}")
+            for rec in hl.recommendations:
+                lines.append(f"- **RECOMMENDATION (Advisory):** {rec}")
+            if hl.clusters:
+                lines.append("\n### 🌐 Hreflang Clusters")
+                lines.append("| Cluster ID | Classification | Pages | Locales | Self-Ref | Reciprocal | Mutual / Missing / Unverified |")
+                lines.append("|---|---|---:|---|---|---|---|")
+                for cl in hl.clusters[:12]:
+                    lines.append(
+                        f"| `{cl.cluster_id}` | `{cl.classification.value}` | {len(cl.pages)} | "
+                        f"`{', '.join(cl.locales_observed[:6])}` | `{cl.self_reference_complete}` | "
+                        f"`{cl.reciprocal_complete}` | {cl.valid_mutual_pairs_count} / {cl.missing_return_links_count} / {cl.unverified_pairs_count} |"
+                    )
+            if hl.findings:
+                lines.append("\n### 📋 Hreflang Validation Findings")
+                for hf in hl.findings[:20]:
+                    icon = "🔴" if hf.severity == "HIGH" else ("🟡" if hf.severity == "MEDIUM" else "ℹ️")
+                    lines.append(
+                        f"- {icon} **[{hf.severity} | {hf.evidence_nature} | Confidence: {hf.confidence}] {hf.code.value}:** {hf.description}"
+                    )
+            if hl.limitations:
+                lines.append("\n- **Hreflang Limitations:** " + "; ".join(hl.limitations))
+            lines.append("")
+
         # Host Canonical, Redirect Chains, Staging Mirrors & GSC Scope (Milestone 3)
         hc = getattr(report, "unified_host_canonical", None)
         if hc is not None:
