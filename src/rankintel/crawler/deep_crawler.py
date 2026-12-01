@@ -61,6 +61,11 @@ from rankintel.models.schema import (
 )
 from rankintel.crawler.normalizer import UrlNormalizer
 from rankintel.crawler.frontier import CrawlFrontier
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    safe_httpx_get,
+    validate_url_for_fetch,
+)
 
 
 class AsyncDeepCrawler:
@@ -87,12 +92,17 @@ class AsyncDeepCrawler:
         self._robots_parser = RobotFileParser()
 
         try:
-            with httpx.Client(timeout=5.0) as client:
-                resp = client.get(robots_url)
-                if resp.status_code == 200:
-                    self._robots_parser.parse(resp.text.splitlines())
-                else:
-                    self._robots_parser.allow_all = True
+            resp = safe_httpx_get(
+                robots_url,
+                timeout=5.0,
+                resolve_dns=(self.transport is None),
+            )
+            if resp.status_code == 200:
+                self._robots_parser.parse(resp.text.splitlines())
+            else:
+                self._robots_parser.allow_all = True
+        except SSRFBlockedError:
+            raise
         except Exception:
             self._robots_parser.allow_all = True
 
@@ -182,6 +192,8 @@ class AsyncDeepCrawler:
         if not start_url.startswith("http://") and not start_url.startswith("https://"):
             start_url = "https://" + start_url
 
+        validate_url_for_fetch(start_url, resolve_dns=(self.transport is None))
+
         self._init_robots(start_url)
         frontier = CrawlFrontier(base_url=start_url, config=self.config, transport=self.transport)
 
@@ -257,6 +269,12 @@ class AsyncDeepCrawler:
             frontier.mark_blocked(norm_url, "Disallowed by robots.txt")
             return
 
+        try:
+            validate_url_for_fetch(norm_url, resolve_dns=(self.transport is None))
+        except SSRFBlockedError as e:
+            frontier.mark_failed(norm_url, f"SSRF blocked: {e}", status_code=0)
+            return
+
         retries = 0
         resp = None
         fetch_dur = 0.0
@@ -311,6 +329,17 @@ class AsyncDeepCrawler:
             location = resp.headers.get("location", "")
             if location:
                 abs_location = urljoin(norm_url, location)
+                try:
+                    validate_url_for_fetch(abs_location, resolve_dns=(self.transport is None))
+                except SSRFBlockedError as ssrf_err:
+                    frontier.mark_failed(
+                        norm_url,
+                        f"SSRF blocked redirect target: {ssrf_err}",
+                        status_code=resp.status_code,
+                        retry_count=retries,
+                        response_headers=resp_headers,
+                    )
+                    return
                 frontier.mark_redirected(
                     norm_url,
                     resp.status_code,

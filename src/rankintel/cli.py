@@ -91,6 +91,7 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             check_host_variants=check_host_variants,
             staging_mirrors=staging_list,
             gsc_property=gsc_property,
+            enable_external_intelligence=external_intelligence,
         )
         engine_results = collector.collect(url)
 

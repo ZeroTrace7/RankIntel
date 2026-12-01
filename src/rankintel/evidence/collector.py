@@ -37,6 +37,7 @@ from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyze
 from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
 from rankintel.models.schema import (
     EngineResult,
+    CloudIntelligenceEvidence,
     SecurityStatus,
     WcagStatus,
     SecurityEvidence,
@@ -67,6 +68,7 @@ from rankintel.models.schema import (
     AssetWasteEvidence,
     Milestone7Status,
 )
+from rankintel.security.ssrf import validate_url_for_fetch
 import asyncio
 import concurrent.futures
 import os
@@ -84,6 +86,7 @@ class EvidenceCollector:
         check_host_variants: bool = False,
         staging_mirrors: Optional[List[str]] = None,
         gsc_property: Optional[str] = None,
+        enable_external_intelligence: bool = False,
     ):
         if no_browser is None:
             self.no_browser = os.getenv("RANKINTEL_NO_BROWSER", "").lower() in ("1", "true", "yes")
@@ -92,6 +95,7 @@ class EvidenceCollector:
         self.check_host_variants = bool(check_host_variants)
         self.staging_mirrors = list(staging_mirrors or [])
         self.gsc_property = gsc_property
+        self.enable_external_intelligence = bool(enable_external_intelligence)
         self.seo_engine = SeoEngine()
         self.geo_engine = GeoOptimizerAdapter()  # wraps geo-optimizer-skill
         self.browser_engine = BrowserEngine()
@@ -139,13 +143,20 @@ class EvidenceCollector:
         check_host_variants: Optional[bool] = None,
         staging_mirrors: Optional[List[str]] = None,
         gsc_property: Optional[str] = None,
+        enable_external_intelligence: Optional[bool] = None,
     ) -> Dict[str, EngineResult]:
         """Run all engines on the target URL and collect raw evidence."""
+        validate_url_for_fetch(url)
         if enable_external_visibility is not None:
             self.external_visibility_engine.enabled = enable_external_visibility
         if external_providers is not None:
             self.external_visibility_engine.provider_names = external_providers
         effective_no_browser = self.no_browser if no_browser is None else bool(no_browser)
+        effective_external_intelligence = (
+            self.enable_external_intelligence
+            if enable_external_intelligence is None
+            else bool(enable_external_intelligence)
+        )
         if hasattr(self.performance_engine, "no_browser"):
             self.performance_engine.no_browser = effective_no_browser
         results: Dict[str, EngineResult] = {}
@@ -215,9 +226,22 @@ class EvidenceCollector:
 
         usable_rendered_dom = rendered_dom if not is_browser_failed else None
 
-        # Primary HTML for DOM analysis across downstream single-DOM engines:
+        # Primary HTML & On-Page Evidence for DOM analysis across downstream single-DOM engines:
+        # Preserve JS-rendered on_page when browser rendering succeeded; keep static_on_page separately.
         primary_html = usable_rendered_dom or static_html or (browser_res.raw_html if browser_res else None)
         browser_html = primary_html
+        static_on_page = seo_res.on_page if (seo_res and seo_res.on_page) else None
+        rendered_on_page = (
+            browser_res.on_page
+            if (usable_rendered_dom and browser_res and browser_res.on_page)
+            else None
+        )
+        fallback_on_page = (
+            browser_res.on_page
+            if (not is_browser_failed and browser_res and browser_res.on_page)
+            else None
+        )
+        on_page_data = rendered_on_page or fallback_on_page or static_on_page
 
         try:
             results["rankintel_geo"] = self.geo_engine.execute(url, raw_html=browser_html)
@@ -238,14 +262,22 @@ class EvidenceCollector:
                 error_message=f"Performance engine failed: {e}",
             )
 
-        # 5. MCP Cloud Engine (OpenSEO / DataForSEO — silent fallback if unavailable)
-        try:
-            results["mcp_cloud"] = self.mcp_engine.execute(url)
-        except Exception as e:
+        # 5. MCP Cloud Engine (OpenSEO / DataForSEO — strictly opt-in via --external-intelligence)
+        if effective_external_intelligence:
+            try:
+                results["mcp_cloud"] = self.mcp_engine.execute(url)
+            except Exception as e:
+                results["mcp_cloud"] = EngineResult(
+                    engine_name="mcp_cloud",
+                    status="skipped",
+                    error_message=f"Cloud intelligence skipped: {e}",
+                )
+        else:
             results["mcp_cloud"] = EngineResult(
                 engine_name="mcp_cloud",
                 status="skipped",
-                error_message=f"Cloud intelligence skipped: {e}",
+                error_message="External cloud intelligence disabled (opt-in via --external-intelligence).",
+                cloud_intelligence=CloudIntelligenceEvidence(available=False),
             )
 
         # 6. Image Engine (Phase 7.1) — Reuses already-observed raw_html (zero extra HTTP requests)
@@ -408,14 +440,8 @@ class EvidenceCollector:
                 error_message=f"Content engine failed: {e}",
             )
 
-        # 10. Entity Engine (Phase 8.2) — Reuses already-observed raw_html (zero duplicate HTTP requests)
+        # 10. Entity Engine (Phase 8.2) — Reuses already-observed raw_html & rendered/fallback on_page (zero duplicate HTTP requests)
         try:
-            on_page_data = None
-            if browser_res and browser_res.on_page:
-                on_page_data = browser_res.on_page
-            elif seo_res and seo_res.on_page:
-                on_page_data = seo_res.on_page
-
             if browser_html:
                 entity_ev = self.entity_engine.evaluate(
                     raw_html=browser_html,
@@ -480,7 +506,7 @@ class EvidenceCollector:
         try:
             content_ev_res = results.get("content_engine")
             entity_ev_res = results.get("entity_engine")
-            img_ev_res = results.get("image_seo_engine")
+            img_ev_res = results.get("image_engine")
 
             cnt_data = content_ev_res.content if (content_ev_res and content_ev_res.content) else None
             ent_data = entity_ev_res.entity if (entity_ev_res and entity_ev_res.entity) else None
@@ -573,7 +599,6 @@ class EvidenceCollector:
             topic_data = topic_ev_res.topic_intelligence if (topic_ev_res and topic_ev_res.topic_intelligence) else None
             cnt_data = cnt_ev_res.content if (cnt_ev_res and cnt_ev_res.content) else None
             ent_data = ent_ev_res.entity if (ent_ev_res and ent_ev_res.entity) else None
-            on_page_data = seo_res.on_page if (seo_res and seo_res.on_page) else None
 
             qp_ev = self.query_page_mapping_engine.evaluate(
                 url=url,
@@ -978,12 +1003,13 @@ class EvidenceCollector:
 
         # 25. Crawl Efficiency Evaluation (Milestone 7 - Single-Page Fallback, zero extra HTTP)
         try:
+            http_on_page = static_on_page or on_page_data
             ce_ev = CrawlEfficiencyAnalyzer.evaluate_page(
                 url=url,
                 raw_html=static_html or primary_html,
                 response_headers=headers if 'headers' in locals() else None,
-                status_code=on_page_data.status_code if ('on_page_data' in locals() and on_page_data) else None,
-                final_url=on_page_data.final_url if ('on_page_data' in locals() and on_page_data) else None,
+                status_code=http_on_page.status_code if http_on_page else None,
+                final_url=http_on_page.final_url if http_on_page else None,
             )
             results["crawl_efficiency_analyzer"] = EngineResult(
                 engine_name="crawl_efficiency_analyzer",

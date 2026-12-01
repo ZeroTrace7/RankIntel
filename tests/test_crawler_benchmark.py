@@ -9,7 +9,7 @@ from rankintel.crawler.deep_crawler import AsyncDeepCrawler
 from rankintel.models.schema import CrawlConfig, CrawlStatus
 
 # Fixture setup
-FIXTURE_BASE = "https://benchmark.local"
+FIXTURE_BASE = "https://benchmark.example"
 
 MOCK_BENCHMARK_PAGES = {
     f"{FIXTURE_BASE}/": """

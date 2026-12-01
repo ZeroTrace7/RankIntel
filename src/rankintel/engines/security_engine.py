@@ -27,6 +27,13 @@ from rankintel.models.schema import (
     CookieSecurityDetails,
     SecurityEvidence,
 )
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    safe_httpx_async_get,
+    safe_httpx_get,
+    validate_safe_host,
+    validate_url_for_fetch,
+)
 
 
 class SecurityEngine:
@@ -40,6 +47,7 @@ class SecurityEngine:
         Connects via TLS and extracts certificate metadata, validity, and remaining days.
         """
         details = TlsCertificateDetails()
+        validate_safe_host(hostname, port=port, fail_on_dns_error=False)
         context = ssl.create_default_context()
 
         try:
@@ -559,6 +567,7 @@ class SecurityEngine:
         """
         Asynchronously fetches headers, cookies, and TLS certificate for target URL.
         """
+        validate_url_for_fetch(url, resolve_dns=(client is None))
         parsed = urlparse(url)
         hostname = parsed.hostname or ""
         is_https = parsed.scheme.lower() == "https"
@@ -567,6 +576,8 @@ class SecurityEngine:
         if is_https and hostname:
             try:
                 tls_details = self.check_tls_certificate(hostname, parsed.port or 443)
+            except SSRFBlockedError:
+                raise
             except Exception:
                 pass
 
@@ -575,17 +586,20 @@ class SecurityEngine:
         body_html = raw_html
 
         try:
-            if client is not None:
-                resp = await client.get(url, follow_redirects=True, timeout=self.timeout_sec)
-            else:
-                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True) as local_client:
-                    resp = await local_client.get(url)
+            resp = await safe_httpx_async_get(
+                url,
+                timeout=self.timeout_sec,
+                client=client,
+                resolve_dns=(client is None),
+            )
 
             headers = dict(resp.headers)
             # httpx multiple Set-Cookie headers
             cookie_headers = resp.headers.get_list("set-cookie") if hasattr(resp.headers, "get_list") else []
             if not body_html and "text/html" in headers.get("content-type", ""):
                 body_html = resp.text
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             # Failed request
             findings = [
@@ -625,6 +639,7 @@ class SecurityEngine:
         """
         Synchronously fetches headers, cookies, and TLS certificate for target URL.
         """
+        validate_url_for_fetch(url)
         parsed = urlparse(url)
         hostname = parsed.hostname or ""
         is_https = parsed.scheme.lower() == "https"
@@ -633,6 +648,8 @@ class SecurityEngine:
         if is_https and hostname:
             try:
                 tls_details = self.check_tls_certificate(hostname, parsed.port or 443)
+            except SSRFBlockedError:
+                raise
             except Exception:
                 pass
 
@@ -641,12 +658,13 @@ class SecurityEngine:
         body_html = raw_html
 
         try:
-            with httpx.Client(timeout=self.timeout_sec, follow_redirects=True) as client:
-                resp = client.get(url)
-                headers = dict(resp.headers)
-                cookie_headers = resp.headers.get_list("set-cookie") if hasattr(resp.headers, "get_list") else []
-                if not body_html and "text/html" in headers.get("content-type", ""):
-                    body_html = resp.text
+            resp = safe_httpx_get(url, timeout=self.timeout_sec)
+            headers = dict(resp.headers)
+            cookie_headers = resp.headers.get_list("set-cookie") if hasattr(resp.headers, "get_list") else []
+            if not body_html and "text/html" in headers.get("content-type", ""):
+                body_html = resp.text
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             findings = [
                 SecurityFinding(

@@ -19,6 +19,7 @@ from rankintel.models.schema import (
 from rankintel.sitemaps.config import SitemapConfig
 from rankintel.sitemaps.parser import SitemapParser
 from rankintel.crawler.normalizer import UrlNormalizer
+from rankintel.security.ssrf import SSRFBlockedError, safe_httpx_async_get
 
 
 class SitemapFetcher:
@@ -76,7 +77,7 @@ class SitemapFetcher:
         async with httpx.AsyncClient(
             headers=headers,
             timeout=self.config.timeout_sec,
-            follow_redirects=True,
+            follow_redirects=False,
             transport=self.transport,
         ) as client:
             while queue and len(documents) < self.config.max_sitemaps:
@@ -125,12 +126,28 @@ class SitemapFetcher:
                     except Exception:
                         pass
 
-                # 4. HTTP Fetch
+                # 4. HTTP Fetch (SSRF-validated initial URL and all redirect hops)
                 t0 = time.time()
                 resp = None
                 try:
-                    resp = await client.get(curr_url)
+                    resp = await safe_httpx_async_get(
+                        curr_url,
+                        timeout=self.config.timeout_sec,
+                        client=client,
+                        resolve_dns=(self.transport is None),
+                    )
                     dur = round(time.time() - t0, 3)
+                except SSRFBlockedError as ssrf_err:
+                    documents.append(
+                        SitemapDocumentRecord(
+                            url=curr_url,
+                            status=SitemapFetchStatus.CONNECTION_FAILED,
+                            depth=depth,
+                            fetch_time_sec=round(time.time() - t0, 3),
+                            error_message=f"SSRF blocked: {ssrf_err}",
+                        )
+                    )
+                    continue
                 except httpx.TimeoutException:
                     documents.append(
                         SitemapDocumentRecord(

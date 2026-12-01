@@ -180,7 +180,7 @@ def test_performance_engine_empty_timings_returns_unavailable():
 
     # Simulate all network probe requests failing (e.g. host unreachable)
     with patch("requests.get", side_effect=Exception("Connection refused")):
-        perf = engine._measure_local_performance("https://unreachable-host.local")
+        perf = engine._measure_local_performance("https://unreachable-host.example")
 
     assert perf.source == "unavailable"
     assert perf.overall_performance_score == 0

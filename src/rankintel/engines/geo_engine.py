@@ -16,6 +16,7 @@ from rankintel.models.schema import (
     GeoAeoEvidence,
     EngineResult
 )
+from rankintel.security.ssrf import SSRFBlockedError, safe_requests_get, validate_url_for_fetch
 
 AUTHORITATIVE_TLDS = {".edu", ".gov", ".org", ".nic.in", ".gov.in"}
 AUTHORITATIVE_DOMAINS = {
@@ -58,7 +59,7 @@ class GeoEngine:
         full_found = False
 
         try:
-            r = requests.get(llms_url, headers=self.headers, timeout=6)
+            r = safe_requests_get(llms_url, headers=self.headers, timeout=6)
             ct = r.headers.get("Content-Type", "").lower()
             content = r.text.lstrip("\ufeff")
             is_html = "text/html" in ct or content.lstrip().lower().startswith(("<!doctype html", "<html"))
@@ -88,10 +89,12 @@ class GeoEngine:
                 warnings.append("HTTP 404: /llms.txt is missing from website root")
 
             # Check /llms-full.txt
-            r_full = requests.get(full_url, headers=self.headers, timeout=6)
+            r_full = safe_requests_get(full_url, headers=self.headers, timeout=6)
             if r_full.status_code == 200 and len(r_full.text.strip()) > 50:
                 full_found = True
 
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             warnings.append(f"Network error checking llms.txt: {e}")
 
@@ -260,12 +263,13 @@ class GeoEngine:
 
     def execute(self, url: str) -> EngineResult:
         """Run complete GEO engine pass."""
+        validate_url_for_fetch(url)
         t0 = time.time()
         parsed = urlparse(url)
         base_url = f"{parsed.scheme}://{parsed.netloc}"
 
         try:
-            r = requests.get(url, headers=self.headers, timeout=15)
+            r = safe_requests_get(url, headers=self.headers, timeout=15)
             if r.status_code != 200:
                 return EngineResult(
                     engine_name="rankintel_geo",
@@ -287,6 +291,8 @@ class GeoEngine:
                 execution_time_sec=round(time.time() - t0, 2),
                 geo_aeo=geo_data
             )
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             return EngineResult(
                 engine_name="rankintel_geo",

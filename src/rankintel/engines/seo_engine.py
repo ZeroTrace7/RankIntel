@@ -24,6 +24,11 @@ from rankintel.models.schema import (
     BotMatrixEntry
 )
 from rankintel.engines.bot_matrix_engine import BotMatrixEngine
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    safe_requests_get,
+    validate_url_for_fetch,
+)
 
 try:
     import advertools as adv
@@ -50,7 +55,7 @@ class SeoEngine:
         matrix_engine = BotMatrixEngine()
 
         try:
-            resp = requests.get(robots_url, headers=self.headers, timeout=10)
+            resp = safe_requests_get(robots_url, headers=self.headers, timeout=10)
             if resp.status_code != 200:
                 evidence.found = False
                 evidence.bot_matrix = matrix_engine.evaluate_robots_content(
@@ -89,6 +94,8 @@ class SeoEngine:
             if evidence.sitemaps:
                 evidence.discovered_urls = self.extract_sitemap_urls(evidence.sitemaps[0], max_urls=25)
 
+        except SSRFBlockedError:
+            raise
         except Exception:
             evidence.found = False
             evidence.bot_matrix = matrix_engine.evaluate_robots_content(
@@ -99,6 +106,7 @@ class SeoEngine:
 
     def extract_sitemap_urls(self, sitemap_url: str, max_urls: int = 25) -> List[str]:
         """Extract URLs from XML sitemap using advertools or basic XML parsing."""
+        validate_url_for_fetch(sitemap_url)
         discovered: List[str] = []
         if HAS_ADVERTOOLS:
             try:
@@ -109,12 +117,14 @@ class SeoEngine:
                         if isinstance(u, str) and u.startswith("http"):
                             discovered.append(u)
                     return discovered
+            except SSRFBlockedError:
+                raise
             except Exception:
                 pass
 
         # Fallback XML parsing
         try:
-            r = requests.get(sitemap_url, headers=self.headers, timeout=10)
+            r = safe_requests_get(sitemap_url, headers=self.headers, timeout=10)
             if r.status_code == 200:
                 soup = BeautifulSoup(r.content, "xml")
                 for loc in soup.find_all("loc"):
@@ -123,6 +133,8 @@ class SeoEngine:
                         discovered.append(u)
                         if len(discovered) >= max_urls:
                             break
+        except SSRFBlockedError:
+            raise
         except Exception:
             pass
 
@@ -130,15 +142,17 @@ class SeoEngine:
 
     def audit_static_page(self, url: str) -> Tuple[OnPageEvidence, SchemaEvidence]:
         """Audit static HTML page using HTTP request and BeautifulSoup."""
+        validate_url_for_fetch(url)
         on_page = OnPageEvidence(url=url, engine_source="advertools_static_http")
         schema_ev = SchemaEvidence(engine_source="advertools_static_http")
 
         start = time.time()
         try:
-            resp = requests.get(url, headers=self.headers, timeout=15)
+            resp = safe_requests_get(url, headers=self.headers, timeout=15)
             on_page.response_time_sec = round(time.time() - start, 2)
             on_page.status_code = resp.status_code
-            on_page.is_redirect = len(resp.history) > 0
+            ssrf_hops = getattr(resp, "_ssrf_redirect_count", 0)
+            on_page.is_redirect = len(resp.history) > 0 or (isinstance(ssrf_hops, int) and ssrf_hops > 0)
             on_page.response_headers = {k: v for k, v in resp.headers.items()}
 
             if resp.status_code != 200:
@@ -270,6 +284,8 @@ class SeoEngine:
             text = soup.get_text(separator=' ')
             on_page.word_count = len(text.split())
 
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             on_page.status_code = 0
             on_page.response_time_sec = round(time.time() - start, 2)
@@ -414,6 +430,7 @@ class SeoEngine:
 
     def execute(self, url: str) -> EngineResult:
         """Run complete SEO engine pass."""
+        validate_url_for_fetch(url)
         t0 = time.time()
         parsed = urlparse(url)
         base_url = f"{parsed.scheme}://{parsed.netloc}"

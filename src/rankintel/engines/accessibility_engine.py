@@ -8,6 +8,11 @@ from rankintel.models.schema import (
     AccessibilityEvidence, AccessibilityViolation, 
     AccessibilitySeverity, WcagLevel, WcagStatus
 )
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    install_playwright_ssrf_guard,
+    validate_url_for_fetch,
+)
 
 class AccessibilityEngine:
     """
@@ -240,6 +245,7 @@ class AccessibilityEngine:
     async def evaluate_async(cls, url: str, raw_html: str = "") -> AccessibilityEvidence:
         import os
         import json
+        validate_url_for_fetch(url)
         evidence = cls.evaluate_static(raw_html, url)
         
         try:
@@ -264,6 +270,7 @@ class AccessibilityEngine:
                 browser = await p.chromium.launch(headless=True)
                 context = await browser.new_context()
                 page = await context.new_page()
+                await install_playwright_ssrf_guard(page)
                 
                 # Navigate
                 response = await page.goto(url, timeout=15000, wait_until="load")
@@ -337,6 +344,8 @@ class AccessibilityEngine:
                     
                 await browser.close()
                 
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             # Fallback to static if playwright fails (e.g. timeout, no browser binary)
             evidence.notes.append(f"Browser rendering failed ({str(e)}). Falling back to static evaluation.")

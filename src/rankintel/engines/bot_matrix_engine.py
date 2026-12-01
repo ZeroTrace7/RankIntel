@@ -21,6 +21,12 @@ from rankintel.models.schema import (
     BotAccessStatus,
     BotCategory,
 )
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    safe_httpx_async_get,
+    safe_httpx_get,
+    validate_url_for_fetch,
+)
 
 
 class DirectiveRule:
@@ -329,16 +335,21 @@ class BotMatrixEngine:
         robots_url = urljoin(origin, "/robots.txt")
 
         try:
-            if client is not None:
-                resp = await client.get(robots_url, timeout=10.0, follow_redirects=True)
-            else:
-                async with httpx.AsyncClient(transport=transport, timeout=10.0, follow_redirects=True) as local_client:
-                    resp = await local_client.get(robots_url)
+            validate_url_for_fetch(base_url, resolve_dns=(client is None and transport is None))
+            resp = await safe_httpx_async_get(
+                robots_url,
+                timeout=10.0,
+                client=client,
+                transport=transport,
+                resolve_dns=(client is None and transport is None),
+            )
 
             if resp.status_code == 200:
                 return self.evaluate_robots_content(resp.text, target_path=target_path, robots_url=robots_url, robots_found=True)
             else:
                 return self.evaluate_robots_content("", target_path=target_path, robots_url=robots_url, robots_found=False)
+        except SSRFBlockedError:
+            raise
         except Exception:
             return self.evaluate_robots_content("", target_path=target_path, robots_url=robots_url, robots_found=False)
 
@@ -355,11 +366,13 @@ class BotMatrixEngine:
         robots_url = urljoin(origin, "/robots.txt")
 
         try:
-            with httpx.Client(timeout=10.0, follow_redirects=True) as client:
-                resp = client.get(robots_url)
-                if resp.status_code == 200:
-                    return self.evaluate_robots_content(resp.text, target_path=target_path, robots_url=robots_url, robots_found=True)
-                else:
-                    return self.evaluate_robots_content("", target_path=target_path, robots_url=robots_url, robots_found=False)
+            validate_url_for_fetch(base_url)
+            resp = safe_httpx_get(robots_url, timeout=10.0)
+            if resp.status_code == 200:
+                return self.evaluate_robots_content(resp.text, target_path=target_path, robots_url=robots_url, robots_found=True)
+            else:
+                return self.evaluate_robots_content("", target_path=target_path, robots_url=robots_url, robots_found=False)
+        except SSRFBlockedError:
+            raise
         except Exception:
             return self.evaluate_robots_content("", target_path=target_path, robots_url=robots_url, robots_found=False)

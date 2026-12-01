@@ -14,6 +14,7 @@ from rankintel.models.schema import (
     BacklinkIntelligence,
     EngineResult
 )
+from rankintel.security.ssrf import validate_url_for_fetch
 
 class McpEngine:
     """Queries OpenSEO MCP tools for live organic keywords, traffic, and backlink authority."""
@@ -25,6 +26,7 @@ class McpEngine:
 
     def execute(self, url: str) -> EngineResult:
         """Run cloud intelligence pass with silent fallback."""
+        validate_url_for_fetch(url)
         t0 = time.time()
         domain = urlparse(url).netloc.replace("www.", "")
         cloud_data = self._query_openseo(domain, url)
@@ -37,6 +39,8 @@ class McpEngine:
 
     def compare(self, url_a: str, url_b: str) -> Dict[str, CloudIntelligenceEvidence]:
         """Fetch cloud intelligence for both targets in a comparison."""
+        validate_url_for_fetch(url_a)
+        validate_url_for_fetch(url_b)
         return {
             url_a: self._query_openseo(urlparse(url_a).netloc.replace("www.", ""), url_a),
             url_b: self._query_openseo(urlparse(url_b).netloc.replace("www.", ""), url_b)

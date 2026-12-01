@@ -30,6 +30,12 @@ from rankintel.models.schema import (
     PlaywrightLabViewportEvidence,
 )
 from rankintel.references.cwv_thresholds import CWV_THRESHOLDS
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    install_playwright_ssrf_guard,
+    safe_requests_get,
+    validate_url_for_fetch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +343,7 @@ class PlaywrightLabCwvFallback:
 
     async def measure_async(self, url: str) -> Tuple[PlaywrightLabViewportEvidence, PlaywrightLabViewportEvidence]:
         """Launch Chromium once and measure both mobile and desktop viewports safely."""
+        validate_url_for_fetch(url)
         try:
             from playwright.async_api import async_playwright
         except ImportError as exc:
@@ -363,6 +370,8 @@ class PlaywrightLabCwvFallback:
                 mobile_ev = await self._measure_viewport(browser, browser_version, url, "mobile")
                 desktop_ev = await self._measure_viewport(browser, browser_version, url, "desktop")
                 return mobile_ev, desktop_ev
+        except SSRFBlockedError:
+            raise
         except Exception as exc:
             msg = f"Playwright execution failed: {exc}"
             logger.warning("PlaywrightLabCwvFallback error: %s", msg)
@@ -611,6 +620,7 @@ class PlaywrightLabCwvFallback:
                 has_touch=spec["has_touch"],
             )
             page = await context.new_page()
+            await install_playwright_ssrf_guard(page)
             await page.add_init_script(_PERF_INIT_JS)
 
             # Attach CDP session for accurate wire transfer bytes (including cross-origin)
@@ -1144,6 +1154,7 @@ class PerformanceEngine:
 
     def execute(self, url: str, no_browser: Optional[bool] = None) -> EngineResult:
         """Run performance audit pass with strict provenance order: PSI -> Playwright lab -> local_probe."""
+        validate_url_for_fetch(url)
         t0 = time.time()
         disable_browser = self.no_browser if no_browser is None else bool(no_browser)
 
@@ -1226,6 +1237,7 @@ class PerformanceEngine:
         self, url: str
     ) -> Tuple[Optional[PerformanceEvidence], str, Optional[str]]:
         """Fetch Core Web Vitals from Google PageSpeed Insights API with explicit status/error reporting."""
+        validate_url_for_fetch(url)
         params = {
             "url": url,
             "strategy": "mobile",
@@ -1630,6 +1642,7 @@ class PerformanceEngine:
 
     def _measure_local_performance(self, url: str) -> PerformanceEvidence:
         """Measure server latency locally with high precision."""
+        validate_url_for_fetch(url)
         notes = []
         timings = []
 
@@ -1637,7 +1650,7 @@ class PerformanceEngine:
         for _ in range(2):
             try:
                 start = time.perf_counter()
-                resp = requests.get(
+                resp = safe_requests_get(
                     url,
                     headers={"User-Agent": "RankIntel/2.0 (Performance Probe)"},
                     timeout=8,
@@ -1647,6 +1660,8 @@ class PerformanceEngine:
                 _ = next(resp.iter_content(chunk_size=1024), b"")
                 elapsed = time.perf_counter() - start
                 timings.append(elapsed)
+            except SSRFBlockedError:
+                raise
             except Exception as e:
                 notes.append(f"Network probe warning: {e}")
 

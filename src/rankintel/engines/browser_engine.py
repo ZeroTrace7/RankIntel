@@ -23,6 +23,11 @@ from rankintel.models.schema import (
     SchemaEvidence,
     EngineResult
 )
+from rankintel.security.ssrf import (
+    SSRFBlockedError,
+    safe_httpx_get,
+    validate_url_for_fetch,
+)
 
 try:
     from crawl4ai import AsyncWebCrawler, BrowserConfig
@@ -39,6 +44,7 @@ class BrowserEngine:
 
     def execute_sync(self, url: str) -> EngineResult:
         """Synchronous entry point. Runs async crawl4ai in a new event loop, falls back to httpx."""
+        validate_url_for_fetch(url)
         t0 = time.time()
         if HAS_CRAWL4AI:
             try:
@@ -51,12 +57,15 @@ class BrowserEngine:
                         return pool.submit(asyncio.run, self._execute_async(url, t0)).result()
                 else:
                     return asyncio.run(self._execute_async(url, t0))
+            except SSRFBlockedError:
+                raise
             except Exception as e:
                 logger.warning(f"crawl4ai async browser execution failed: {e}; falling back to httpx")
         return self._execute_httpx_fallback(url, t0)
 
     async def _execute_async(self, url: str, t0: float) -> EngineResult:
         """Run crawl4ai AsyncWebCrawler and return EngineResult with raw_html."""
+        validate_url_for_fetch(url)
         config = BrowserConfig(headless=self.headless)
         async with AsyncWebCrawler(config=config) as crawler:
             result = await crawler.arun(url=url)
@@ -100,17 +109,16 @@ class BrowserEngine:
 
     def _execute_httpx_fallback(self, url: str, t0: Optional[float] = None) -> EngineResult:
         """Plain HTTP fallback — no JS execution. Clearly labeled."""
-        import httpx
         if t0 is None:
             t0 = time.time()
+        validate_url_for_fetch(url)
         try:
             headers = {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             }
-            with httpx.Client(timeout=15.0, follow_redirects=True, headers=headers) as client:
-                resp = client.get(url)
+            resp = safe_httpx_get(url, headers=headers, timeout=15.0)
 
             html = resp.text
             soup = BeautifulSoup(html, "html.parser")
@@ -134,6 +142,8 @@ class BrowserEngine:
                 schema_data=schema_ev,
                 raw_html=html,  # Still store HTML for TrustEvaluator even on fallback path
             )
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             return EngineResult(
                 engine_name="browser_engine",

@@ -17,6 +17,7 @@ from rankintel.models.schema import (
     GeoAeoEvidence,
     EngineResult,
 )
+from rankintel.security.ssrf import SSRFBlockedError, validate_url_for_fetch
 
 try:
     from geo_optimizer.core.citability import audit_citability
@@ -46,6 +47,7 @@ class GeoOptimizerAdapter:
             raw_html: Pre-fetched rendered HTML from browser_engine. If None,
                       falls back to geo_optimizer's own HTTP fetch.
         """
+        validate_url_for_fetch(url)
         t0 = time.time()
 
         if not HAS_GEO_OPTIMIZER:
@@ -63,6 +65,8 @@ class GeoOptimizerAdapter:
                 execution_time_sec=round(time.time() - t0, 2),
                 geo_aeo=geo_ev,
             )
+        except SSRFBlockedError:
+            raise
         except Exception as e:
             return EngineResult(
                 engine_name="rankintel_geo",

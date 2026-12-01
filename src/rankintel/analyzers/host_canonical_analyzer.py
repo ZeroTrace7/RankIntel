@@ -22,6 +22,13 @@ from bs4 import BeautifulSoup, Comment
 
 from rankintel.analyzers.indexability_engine import IndexabilityEngine
 from rankintel.crawler.normalizer import UrlNormalizer
+from rankintel.security.ssrf import (
+    DnsUnavailableError,
+    SSRFBlockedError,
+    default_dns_resolver,
+    is_forbidden_ip as _is_forbidden_ip,
+    validate_safe_http_url,
+)
 from rankintel.models.schema import (
     ContentComparisonEvidence,
     GscPropertyScopeResult,
@@ -58,17 +65,6 @@ _SECOND_LEVEL_TLDS = {
     "co.nz", "co.za", "com.br", "com.sg", "com.my",
 }
 
-_BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
-
-
-class SSRFBlockedError(Exception):
-    """Raised when a URL or redirect destination violates SSRF safety rules."""
-
-
-class DnsUnavailableError(OSError):
-    """Raised when hostname DNS resolution fails."""
-
-
 def _registrable_domain(hostname: str) -> str:
     """Extract conservative registrable domain (eTLD+1 approximation)."""
     host = (hostname or "").strip().lower().rstrip(".")
@@ -79,105 +75,6 @@ def _registrable_domain(hostname: str) -> str:
     if last_two in _SECOND_LEVEL_TLDS and len(parts) >= 3:
         return ".".join(parts[-3:])
     return last_two
-
-
-def _is_forbidden_ip(ip_str: str) -> bool:
-    """Return True if IP address is loopback, private, link-local, multicast, reserved, or unspecified."""
-    try:
-        # Strip IPv6 zone ID if present
-        clean_ip = ip_str.split("%", 1)[0]
-        ip_obj = ipaddress.ip_address(clean_ip)
-    except ValueError:
-        return True
-    return bool(
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_reserved
-        or ip_obj.is_unspecified
-    )
-
-
-def default_dns_resolver(hostname: str, port: int) -> List[str]:
-    """Resolve hostname to IP address strings via socket.getaddrinfo."""
-    try:
-        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        ips: List[str] = []
-        for info in infos:
-            sockaddr = info[4]
-            if sockaddr and len(sockaddr) >= 1:
-                ip = str(sockaddr[0])
-                if ip not in ips:
-                    ips.append(ip)
-        if not ips:
-            raise DnsUnavailableError(f"No DNS records resolved for {hostname}")
-        return ips
-    except socket.gaierror as exc:
-        raise DnsUnavailableError(f"DNS resolution failed for {hostname}: {exc}") from exc
-
-
-def validate_safe_http_url(
-    raw_url: str,
-    dns_resolver: Optional[Callable[[str, int], List[str]]] = None,
-) -> Tuple[str, str, str]:
-    """
-    Validate that raw_url is a safe public HTTP(S) URL:
-    - Rejects non-HTTP(S) schemes
-    - Rejects credentials embedded in authority (user:pass@)
-    - Rejects localhost / internal hostnames
-    - Rejects private / loopback / link-local / multicast / reserved IP literals and DNS resolutions
-    Returns (normalized_scheme, hostname, clean_url).
-    """
-    if not raw_url or not isinstance(raw_url, str):
-        raise SSRFBlockedError("Empty or invalid URL")
-
-    stripped = raw_url.strip()
-    parsed = urlparse(stripped)
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https"):
-        raise SSRFBlockedError(f"Unsupported URL scheme '{scheme}'; only http/https permitted")
-
-    if parsed.username is not None or parsed.password is not None or "@" in (parsed.netloc or ""):
-        raise SSRFBlockedError("Credentials embedded in URL authority are rejected")
-
-    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not hostname:
-        raise SSRFBlockedError("Missing hostname in URL")
-
-    if (
-        hostname in _BLOCKED_HOSTNAMES
-        or hostname.endswith(".local")
-        or hostname.endswith(".localhost")
-        or hostname.endswith(".internal")
-        or hostname.endswith(".localdomain")
-    ):
-        raise SSRFBlockedError(f"Blocked internal/local hostname '{hostname}'")
-
-    port = parsed.port or (443 if scheme == "https" else 80)
-    if port not in (80, 443):
-        raise SSRFBlockedError(f"Non-standard HTTP port {port} blocked for safety")
-
-    # Literal IP check
-    is_ip_literal = False
-    try:
-        ipaddress.ip_address(hostname)
-        is_ip_literal = True
-    except ValueError:
-        is_ip_literal = False
-    if is_ip_literal:
-        if _is_forbidden_ip(hostname):
-            raise SSRFBlockedError(f"Blocked non-public IP literal '{hostname}'")
-        return scheme, hostname, stripped
-
-    # DNS resolution check
-    resolver = dns_resolver or default_dns_resolver
-    resolved_ips = resolver(hostname, port)
-    for ip in resolved_ips:
-        if _is_forbidden_ip(ip):
-            raise SSRFBlockedError(f"Hostname '{hostname}' resolved to blocked non-public IP '{ip}'")
-
-    return scheme, hostname, stripped
 
 
 def _extract_visible_text_and_hashes(raw_html: str) -> Tuple[Optional[str], Optional[str], str, str, int, Optional[str], Optional[str]]:

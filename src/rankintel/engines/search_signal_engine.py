@@ -393,8 +393,9 @@ class SearchSignalEngine:
         # ----------------------------------------------------------------------
         if image_seo_ev and image_seo_ev.images:
             for img in image_seo_ev.images:
-                if img.alt_text and img.alt_text.strip():
-                    alt = img.alt_text.strip()
+                raw_alt = getattr(img, "alt", None) or getattr(img, "alt_text", None)
+                if isinstance(raw_alt, str) and raw_alt.strip():
+                    alt = raw_alt.strip()
                     norm_alt = normalize_term(alt)
                     if norm_alt and norm_alt not in GENERIC_IGNORE_TERMS and norm_alt not in STOPWORDS:
                         register_signal(alt, SearchSignalLocation.IMAGE_ALT, "image_alt_term", raw_snippet=alt)

@@ -82,6 +82,7 @@ def run_audit(
             check_host_variants=check_host_variants,
             staging_mirrors=staging_mirrors,
             gsc_property=gsc_property,
+            enable_external_intelligence=external_intelligence,
         )
         engine_results = collector.collect(
             url,
