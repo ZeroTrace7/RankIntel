@@ -57,7 +57,17 @@ def main():
 @click.option("--no-browser", is_flag=True, default=False, help="Disable headless browser rendering and Playwright lab fallback")
 @click.option("--check-host-variants", is_flag=True, default=False, help="Inspect http/https x apex/www host canonical convergence and redirect chains")
 @click.option("--staging-mirror", multiple=True, help="Explicit staging mirror URL(s) to compare against production canonical")
-def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", gsc_search_type: str = "web", gsc_device: Optional[str] = None, gsc_country: Optional[str] = None, gsc_compare_start_date: Optional[str] = None, gsc_compare_end_date: Optional[str] = None, no_browser: bool = False, check_host_variants: bool = False, staging_mirror: tuple = ()):
+@click.option("--server-log", multiple=True, help="Explicit local web-server/CDN access-log file path(s)")
+@click.option("--log-format", default="auto", type=click.Choice(["auto", "combined", "jsonl", "custom_nginx"], case_sensitive=False), help="Access log format: auto, combined, jsonl, or custom_nginx")
+@click.option("--log-timezone", default=None, help="IANA timezone name for log timestamps lacking offsets (e.g. UTC, Asia/Kolkata)")
+@click.option("--log-start-date", default=None, help="Filter log records >= YYYY-MM-DD (UTC)")
+@click.option("--log-end-date", default=None, help="Filter log records <= YYYY-MM-DD (UTC)")
+@click.option("--log-compare-start-date", default=None, help="Baseline comparison window start date (YYYY-MM-DD)")
+@click.option("--log-compare-end-date", default=None, help="Baseline comparison window end date (YYYY-MM-DD)")
+@click.option("--log-max-records", default=250000, type=int, help="Maximum accepted log records per audit")
+@click.option("--log-mapping-json", default=None, help="Optional JSON string specifying ServerLogFieldMapping for JSONL/custom_nginx")
+@click.option("--log-trusted-cidrs-json", default=None, help="Optional JSON mapping crawler family to trusted CIDR list")
+def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_pages: int, external_ai: bool, external_providers: Optional[str] = None, ci: bool = False, ci_fail_on: Optional[str] = None, ci_max_remediations: Optional[int] = None, external_intelligence: bool = False, search_console: bool = False, gsc_property: Optional[str] = None, gsc_start_date: Optional[str] = None, gsc_end_date: Optional[str] = None, gsc_data_state: str = "final", gsc_dimensions: str = "query,page", gsc_search_type: str = "web", gsc_device: Optional[str] = None, gsc_country: Optional[str] = None, gsc_compare_start_date: Optional[str] = None, gsc_compare_end_date: Optional[str] = None, no_browser: bool = False, check_host_variants: bool = False, staging_mirror: tuple = (), server_log: tuple = (), log_format: str = "auto", log_timezone: Optional[str] = None, log_start_date: Optional[str] = None, log_end_date: Optional[str] = None, log_compare_start_date: Optional[str] = None, log_compare_end_date: Optional[str] = None, log_max_records: int = 250000, log_mapping_json: Optional[str] = None, log_trusted_cidrs_json: Optional[str] = None):
     """Run full multi-engine SEO, GEO, browser, and performance triangulation audit."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -103,7 +113,27 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             }
         elif gsc_property:
             gsc_kwargs = {"gsc_scope_property": gsc_property}
-        report = synthesizer.synthesize(url, engine_results, external_intelligence=external_intelligence, **gsc_kwargs)
+        server_log_list = [str(p).strip() for p in server_log if str(p).strip()]
+        sl_kwargs = {}
+        if server_log_list:
+            import json as _json
+            from rankintel.models.schema import ServerLogFieldMapping, ServerLogThresholds
+            sl_mapping = ServerLogFieldMapping(**_json.loads(log_mapping_json)) if log_mapping_json else None
+            sl_cidrs = _json.loads(log_trusted_cidrs_json) if log_trusted_cidrs_json else None
+            sl_thresholds = ServerLogThresholds(max_records=max(1, int(log_max_records)))
+            sl_kwargs = {
+                "server_log_paths": server_log_list,
+                "server_log_format": log_format,
+                "server_log_field_mapping": sl_mapping,
+                "server_log_timezone": log_timezone,
+                "server_log_start_date": log_start_date,
+                "server_log_end_date": log_end_date,
+                "server_log_compare_start_date": log_compare_start_date,
+                "server_log_compare_end_date": log_compare_end_date,
+                "server_log_trusted_cidrs": sl_cidrs,
+                "server_log_thresholds": sl_thresholds,
+            }
+        report = synthesizer.synthesize(url, engine_results, external_intelligence=external_intelligence, **gsc_kwargs, **sl_kwargs)
 
     # Optional: Deep Multi-Page Crawling
     if deep_crawl:
@@ -128,6 +158,24 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
                     root_performance=report.unified_performance,
                 )
                 report.unified_asset_waste = site_crawl.asset_waste_intelligence
+                if server_log_list:
+                    from rankintel.analyzers.server_log_analyzer import ServerLogIntelligenceAnalyzer
+                    report.unified_server_log = ServerLogIntelligenceAnalyzer.analyze_logs(
+                        log_paths=server_log_list,
+                        target_url=url,
+                        log_format=log_format,
+                        field_mapping=sl_kwargs.get("server_log_field_mapping"),
+                        configured_timezone=log_timezone,
+                        start_date=log_start_date,
+                        end_date=log_end_date,
+                        compare_start_date=log_compare_start_date,
+                        compare_end_date=log_compare_end_date,
+                        trusted_crawler_cidrs=sl_kwargs.get("server_log_trusted_cidrs"),
+                        thresholds=sl_kwargs.get("server_log_thresholds"),
+                        site_crawl=site_crawl,
+                        crawl_efficiency=report.unified_crawl_efficiency,
+                        on_page=report.unified_on_page,
+                    )
             if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
                 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
                 GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
@@ -474,6 +522,14 @@ def audit(url: str, output_dir: str, output_format: str, deep_crawl: bool, max_p
             "Asset Waste",
             f"{aw_ev.status.value} ({aw_ev.unique_resources_count} assets, {tb_disp})",
             f"scope={aw_ev.scope} | src={aw_ev.measurement_source}, failed={aw_ev.failed_resources_count}, findings={len(aw_ev.findings)}"
+        )
+
+    sl_ev = getattr(report, "unified_server_log", None)
+    if sl_ev is not None and sl_ev.status.value != "NOT_CONFIGURED":
+        table.add_row(
+            "Server Log Intelligence",
+            f"{sl_ev.status.value} ({sl_ev.request_summary.total_accepted_requests} reqs, {sl_ev.request_summary.distinct_normalized_urls} URLs)",
+            f"verified={sl_ev.request_summary.requests_by_verification_state.get('BOT_VERIFIED', 0)} | claimed={sl_ev.request_summary.requests_by_verification_state.get('BOT_CLAIMED', 0)} | findings={len(sl_ev.findings)}"
         )
 
     if getattr(report, "gsc_cannibalization_intelligence", None):

@@ -293,6 +293,16 @@ def rankintel_audit(
             "findings_count": len(report.unified_asset_waste.findings),
         } if getattr(report, "unified_asset_waste", None) else None,
         "asset_waste_intelligence": report.unified_asset_waste.model_dump() if getattr(report, "unified_asset_waste", None) else None,
+        "server_log_summary": {
+            "status": report.unified_server_log.status.value,
+            "provenance": report.unified_server_log.dataset_metadata.provenance,
+            "file_count": report.unified_server_log.dataset_metadata.file_count,
+            "total_accepted_requests": report.unified_server_log.request_summary.total_accepted_requests,
+            "distinct_normalized_urls": report.unified_server_log.request_summary.distinct_normalized_urls,
+            "verification_states": report.unified_server_log.request_summary.requests_by_verification_state,
+            "findings_count": len(report.unified_server_log.findings),
+        } if getattr(report, "unified_server_log", None) else None,
+        "server_log_intelligence": report.unified_server_log.model_dump() if getattr(report, "unified_server_log", None) else None,
     }
 
 @mcp.tool

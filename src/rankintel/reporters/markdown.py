@@ -464,6 +464,86 @@ class MarkdownReporter:
                 lines.append("\n- **Asset Waste Limitations:** " + "; ".join(aw.limitations))
             lines.append("")
 
+        # Server Log Intelligence (Milestone 8)
+        sl = getattr(report, "unified_server_log", None)
+        if sl is not None:
+            lines.append("## 📜 SERVER LOG INTELLIGENCE")
+            lines.append(
+                f"- **Status:** `{sl.status.value}` | **Provenance:** `{sl.dataset_metadata.provenance}`"
+            )
+            if sl.status.value == "NOT_CONFIGURED":
+                if sl.limitations:
+                    lines.append(f"- **Limitation:** {'; '.join(sl.limitations)}")
+                if sl.expected_format_guide:
+                    lines.append(f"- **Expected Input Format:** {sl.expected_format_guide}")
+                lines.append("")
+            else:
+                dm = sl.dataset_metadata
+                pe = sl.parse_evidence
+                rs = sl.request_summary
+                lines.append(
+                    f"- **Files:** `{', '.join(dm.file_names) or 'none'}` ({dm.file_count} file(s)) | "
+                    f"**Detected Format:** `{dm.format_detected}` | "
+                    f"**Window (UTC):** `{dm.observed_start_utc or 'N/A'}` to `{dm.observed_end_utc or 'N/A'}`"
+                )
+                lines.append(
+                    f"- **Parse Quality:** {pe.total_accepted_records:,} accepted / {pe.total_parsed_records:,} parsed "
+                    f"({pe.total_rejected_or_malformed:,} rejected/malformed; sensitive URL params redacted: {pe.sensitive_params_redacted_count})"
+                )
+                bytes_s = f"{rs.total_response_bytes:,} bytes" if rs.total_response_bytes is not None else "UNAVAILABLE"
+                lat_s = (
+                    f"avg={rs.avg_response_time_ms}ms, p50={rs.p50_response_time_ms}ms, p95={rs.p95_response_time_ms}ms"
+                    if rs.response_time_status == "AVAILABLE"
+                    else "UNAVAILABLE"
+                )
+                lines.append(
+                    f"- **Traffic & Status Summary:** {rs.distinct_normalized_urls:,} distinct URL(s) | "
+                    f"Status Families: `{rs.requests_by_status_family}` | "
+                    f"Bytes: `{bytes_s}` | Response Time: `{lat_s}`"
+                )
+                lines.append(
+                    f"- **Crawler Identity Separation (Privacy-Preserved):** `{rs.requests_by_verification_state}` | "
+                    f"Families: `{dict(list(rs.requests_by_crawler_family.items())[:8])}`"
+                )
+                cov = sl.crawl_coverage
+                if cov.sitemap_evidence_available or cov.crawl_evidence_available:
+                    lines.append(
+                        f"- **Crawl / Sitemap Correlation:** Sitemap observed=`{len(cov.sitemap_urls_with_observed_requests)}`, "
+                        f"Sitemap NOT_OBSERVED_IN_SUPPLIED_LOG_WINDOW=`{len(cov.sitemap_urls_not_observed_in_log_window)}`, "
+                        f"Crawl observed=`{len(cov.crawled_urls_with_observed_requests)}`, Log-only routes=`{len(cov.log_only_urls_not_in_crawl)}`"
+                    )
+                for fact in sl.facts:
+                    lines.append(f"- **FACT:** {fact}")
+                for meas in sl.observed_measurements:
+                    lines.append(f"- **OBSERVED MEASUREMENT:** {meas}")
+                for an in sl.analyses:
+                    lines.append(f"- **ANALYSIS:** {an}")
+                for unk in sl.unknowns:
+                    lines.append(f"- **UNKNOWN:** {unk}")
+                for unav in sl.unavailable_items:
+                    lines.append(f"- **UNAVAILABLE:** {unav}")
+                for rec in sl.recommendations:
+                    lines.append(f"- **RECOMMENDATION (Advisory):** {rec}")
+                if sl.top_crawler_urls:
+                    lines.append("\n### 🤖 Top Crawler-UA Requested URLs")
+                    lines.append("| URL | Total Reqs | Crawler-UA Reqs | Verified Reqs | Status Counts | In Sitemap | In Crawl |")
+                    lines.append("|---|---:|---:|---:|---|---|---|")
+                    for u_row in sl.top_crawler_urls[:15]:
+                        lines.append(
+                            f"| `{u_row.normalized_url}` | {u_row.total_requests} | {u_row.crawler_claimed_or_verified_requests} | "
+                            f"{u_row.verified_crawler_requests} | `{u_row.status_counts}` | `{u_row.in_sitemap}` | `{u_row.in_site_crawl}` |"
+                        )
+                if sl.findings:
+                    lines.append("\n### 📋 Server Log Findings")
+                    for sf in sl.findings[:20]:
+                        icon = "🔴" if sf.severity == "HIGH" else ("🟡" if sf.severity == "MEDIUM" else "ℹ️")
+                        lines.append(
+                            f"- {icon} **[{sf.severity} | {sf.evidence_nature} | {sf.verification_state} | Confidence: {sf.confidence}] {sf.code}:** {sf.description}"
+                        )
+                if sl.limitations:
+                    lines.append("\n- **Server Log Limitations:** " + "; ".join(sl.limitations))
+                lines.append("")
+
         # Host Canonical, Redirect Chains, Staging Mirrors & GSC Scope (Milestone 3)
         hc = getattr(report, "unified_host_canonical", None)
         if hc is not None:

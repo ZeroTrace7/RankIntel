@@ -38,6 +38,11 @@ from rankintel.models.schema import (
     HreflangValidationEvidence,
     CrawlEfficiencyEvidence,
     AssetWasteEvidence,
+    ServerLogFieldMapping,
+    ServerLogIntelligenceEvidence,
+    ServerLogStatus,
+    ServerLogThresholds,
+    TrustedProxyConfig,
     GscCannibalizationEvidence,
     GscCannibalizationStatus,
     GscQueryCannibalizationClassification,
@@ -57,6 +62,7 @@ from rankintel.intelligence.remediation_engine import RemediationEngine
 from rankintel.providers.external import OpenSEOProvider
 from rankintel.providers.search_console import SearchConsoleProvider
 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
+from rankintel.analyzers.server_log_analyzer import ServerLogIntelligenceAnalyzer
 from rankintel.references.quality_gates import META_LENGTH_BOUNDS, HEADING_HIERARCHY_RULES
 from rankintel.analyzers.trust_evaluator import TrustEvaluator
 
@@ -84,6 +90,17 @@ class IntelligenceSynthesizer:
         gsc_compare_end_date: Optional[str] = None,
         gsc_cannibalization_thresholds: Optional[GscQueryCannibalizationThresholds] = None,
         site_crawl: Optional[SiteCrawlResult] = None,
+        server_log_paths: Optional[List[str]] = None,
+        server_log_format: str = "auto",
+        server_log_field_mapping: Optional[ServerLogFieldMapping] = None,
+        server_log_timezone: Optional[str] = None,
+        server_log_start_date: Optional[str] = None,
+        server_log_end_date: Optional[str] = None,
+        server_log_compare_start_date: Optional[str] = None,
+        server_log_compare_end_date: Optional[str] = None,
+        server_log_trusted_cidrs: Optional[Dict[str, List[str]]] = None,
+        server_log_trusted_proxy: Optional[TrustedProxyConfig] = None,
+        server_log_thresholds: Optional[ServerLogThresholds] = None,
     ) -> SynthesisReport:
         if not url.startswith("http://") and not url.startswith("https://"):
             url = "https://" + url
@@ -492,6 +509,45 @@ class IntelligenceSynthesizer:
             else None
         )
 
+        # 26. Server Log Intelligence Reconciliation (Milestone 8 - Formula-Invariant, Explicit Opt-In Only)
+        sl_res = engine_results.get("server_log_intelligence_analyzer")
+        if sl_res and sl_res.server_log:
+            unified_server_log = sl_res.server_log
+        elif server_log_paths:
+            unified_server_log = ServerLogIntelligenceAnalyzer.analyze_logs(
+                log_paths=server_log_paths,
+                target_url=url,
+                log_format=server_log_format,
+                field_mapping=server_log_field_mapping,
+                configured_timezone=server_log_timezone,
+                start_date=server_log_start_date,
+                end_date=server_log_end_date,
+                compare_start_date=server_log_compare_start_date,
+                compare_end_date=server_log_compare_end_date,
+                trusted_crawler_cidrs=server_log_trusted_cidrs,
+                trusted_proxy_config=server_log_trusted_proxy,
+                thresholds=server_log_thresholds,
+                site_crawl=site_crawl,
+                crawl_efficiency=unified_crawl_efficiency,
+                on_page=unified_on_page,
+            )
+            provenance.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Server Log Intelligence ({unified_server_log.status.value}): "
+                    f"{unified_server_log.request_summary.total_accepted_requests} accepted request(s), "
+                    f"{unified_server_log.request_summary.distinct_normalized_urls} distinct URL(s)"
+                ),
+                source_file=f"Operator-supplied access log(s): {', '.join(unified_server_log.dataset_metadata.file_names) or 'none'}",
+                engine="server_log_intelligence_analyzer",
+                evidence_snippet=(
+                    f"Provenance: {unified_server_log.dataset_metadata.provenance}; "
+                    f"Window: {unified_server_log.dataset_metadata.observed_start_utc or 'N/A'}..{unified_server_log.dataset_metadata.observed_end_utc or 'N/A'}"
+                ),
+                confidence="high" if unified_server_log.status == ServerLogStatus.SUCCESS else "medium",
+            ))
+        else:
+            unified_server_log = ServerLogIntelligenceAnalyzer.build_not_configured(target_url=url)
+
         # Build Prioritized Actions
         actions = self._build_prioritized_actions(
             unified_on_page,
@@ -512,6 +568,7 @@ class IntelligenceSynthesizer:
             hreflang=unified_hreflang,
             crawl_efficiency=unified_crawl_efficiency,
             asset_waste=unified_asset_waste,
+            server_log=unified_server_log,
         )
 
         # Generate Production Fixes — only when genuinely needed
@@ -571,6 +628,7 @@ class IntelligenceSynthesizer:
             unified_hreflang=unified_hreflang,
             unified_crawl_efficiency=unified_crawl_efficiency,
             unified_asset_waste=unified_asset_waste,
+            unified_server_log=unified_server_log,
             cloud_intelligence=cloud_intelligence,
             fixes=fixes
         )
@@ -725,6 +783,7 @@ class IntelligenceSynthesizer:
         hreflang: Optional[HreflangValidationEvidence] = None,
         crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None,
         asset_waste: Optional[AssetWasteEvidence] = None,
+        server_log: Optional[ServerLogIntelligenceEvidence] = None,
     ) -> List[PrioritizedAction]:
         actions: List[PrioritizedAction] = []
 
@@ -1004,6 +1063,18 @@ class IntelligenceSynthesizer:
                         finding=af.description,
                         rationale=af.recommended_action or f"Asset waste finding ({af.code}; confidence: {af.confidence}).",
                         engine_confidence=f"{af.confidence} (Browser/CDP & DOM resource observation)"
+                    ))
+
+        # Server Log Intelligence findings (HIGH / MEDIUM only, advisory; unverified identity stays INFO)
+        if server_log and server_log.status != ServerLogStatus.NOT_CONFIGURED and server_log.findings:
+            for sf in server_log.findings[:8]:
+                if sf.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=sf.severity,
+                        title=sf.title,
+                        finding=sf.description,
+                        rationale=sf.recommended_action or f"Server log intelligence finding ({sf.code}; confidence: {sf.confidence}).",
+                        engine_confidence=f"{sf.confidence} (OPERATOR_SUPPLIED_SERVER_LOG + RankIntel crawl/sitemap correlation)"
                     ))
 
         # Trust role-separation advisory (B2B consultancy vs accredited lab/cert body)

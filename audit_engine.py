@@ -49,6 +49,16 @@ def run_audit(
     gsc_country: Optional[str] = None,
     gsc_compare_start_date: Optional[str] = None,
     gsc_compare_end_date: Optional[str] = None,
+    server_logs: Optional[List[str]] = None,
+    log_format: str = "auto",
+    log_timezone: Optional[str] = None,
+    log_start_date: Optional[str] = None,
+    log_end_date: Optional[str] = None,
+    log_compare_start_date: Optional[str] = None,
+    log_compare_end_date: Optional[str] = None,
+    log_max_records: int = 250000,
+    log_mapping_json: Optional[str] = None,
+    log_trusted_cidrs_json: Optional[str] = None,
 ):
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
@@ -97,11 +107,31 @@ def run_audit(
             }
         elif gsc_property:
             synth_kwargs = {"gsc_scope_property": gsc_property}
+        sl_kwargs = {}
+        if server_logs:
+            import json as _json
+            from rankintel.models.schema import ServerLogFieldMapping, ServerLogThresholds
+            sl_mapping = ServerLogFieldMapping(**_json.loads(log_mapping_json)) if log_mapping_json else None
+            sl_cidrs = _json.loads(log_trusted_cidrs_json) if log_trusted_cidrs_json else None
+            sl_thresholds = ServerLogThresholds(max_records=max(1, int(log_max_records)))
+            sl_kwargs = {
+                "server_log_paths": list(server_logs),
+                "server_log_format": log_format,
+                "server_log_field_mapping": sl_mapping,
+                "server_log_timezone": log_timezone,
+                "server_log_start_date": log_start_date,
+                "server_log_end_date": log_end_date,
+                "server_log_compare_start_date": log_compare_start_date,
+                "server_log_compare_end_date": log_compare_end_date,
+                "server_log_trusted_cidrs": sl_cidrs,
+                "server_log_thresholds": sl_thresholds,
+            }
         report = synthesizer.synthesize(
             url,
             engine_results,
             external_intelligence=external_intelligence,
             **synth_kwargs,
+            **sl_kwargs,
         )
 
     # Optional: Deep Multi-Page Crawling
@@ -127,6 +157,24 @@ def run_audit(
                     root_performance=report.unified_performance,
                 )
                 report.unified_asset_waste = site_crawl.asset_waste_intelligence
+                if server_logs:
+                    from rankintel.analyzers.server_log_analyzer import ServerLogIntelligenceAnalyzer
+                    report.unified_server_log = ServerLogIntelligenceAnalyzer.analyze_logs(
+                        log_paths=list(server_logs),
+                        target_url=url,
+                        log_format=log_format,
+                        field_mapping=sl_kwargs.get("server_log_field_mapping"),
+                        configured_timezone=log_timezone,
+                        start_date=log_start_date,
+                        end_date=log_end_date,
+                        compare_start_date=log_compare_start_date,
+                        compare_end_date=log_compare_end_date,
+                        trusted_crawler_cidrs=sl_kwargs.get("server_log_trusted_cidrs"),
+                        thresholds=sl_kwargs.get("server_log_thresholds"),
+                        site_crawl=site_crawl,
+                        crawl_efficiency=report.unified_crawl_efficiency,
+                        on_page=report.unified_on_page,
+                    )
             if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
                 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
                 GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
@@ -334,6 +382,14 @@ def run_audit(
             "Asset Waste",
             f"{aw_ev.status.value} ({aw_ev.unique_resources_count} assets, {tb_disp})",
             f"scope={aw_ev.scope} | src={aw_ev.measurement_source}, failed={aw_ev.failed_resources_count}, findings={len(aw_ev.findings)}"
+        )
+
+    sl_ev = getattr(report, "unified_server_log", None)
+    if sl_ev is not None and sl_ev.status.value != "NOT_CONFIGURED":
+        table.add_row(
+            "Server Log Intelligence",
+            f"{sl_ev.status.value} ({sl_ev.request_summary.total_accepted_requests} reqs, {sl_ev.request_summary.distinct_normalized_urls} URLs)",
+            f"verified={sl_ev.request_summary.requests_by_verification_state.get('BOT_VERIFIED', 0)} | claimed={sl_ev.request_summary.requests_by_verification_state.get('BOT_CLAIMED', 0)} | findings={len(sl_ev.findings)}"
         )
 
     if getattr(report, "gsc_cannibalization_intelligence", None):
@@ -715,6 +771,27 @@ if __name__ == "__main__":
     gsc_cmp_start_opt = _read_opt("--gsc-compare-start-date")
     gsc_cmp_end_opt = _read_opt("--gsc-compare-end-date")
 
+    server_logs_list: List[str] = []
+    for idx, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--server-log" and idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
+            val = sys.argv[idx + 1]
+            consumed_opt_values.add(val)
+            server_logs_list.append(val.strip())
+        elif arg.startswith("--server-log="):
+            val = arg.split("=", 1)[1].strip()
+            if val:
+                server_logs_list.append(val)
+
+    log_fmt_opt = _read_opt("--log-format", "auto") or "auto"
+    log_tz_opt = _read_opt("--log-timezone")
+    log_start_opt = _read_opt("--log-start-date")
+    log_end_opt = _read_opt("--log-end-date")
+    log_cmp_start_opt = _read_opt("--log-compare-start-date")
+    log_cmp_end_opt = _read_opt("--log-compare-end-date")
+    log_max_rec_opt = int(_read_opt("--log-max-records", "250000") or "250000")
+    log_mapping_opt = _read_opt("--log-mapping-json")
+    log_cidrs_opt = _read_opt("--log-trusted-cidrs-json")
+
     ext_prov = None
     if "--external-providers" in sys.argv:
         try:
@@ -783,5 +860,15 @@ if __name__ == "__main__":
             gsc_country=gsc_country_opt,
             gsc_compare_start_date=gsc_cmp_start_opt,
             gsc_compare_end_date=gsc_cmp_end_opt,
+            server_logs=server_logs_list or None,
+            log_format=log_fmt_opt,
+            log_timezone=log_tz_opt,
+            log_start_date=log_start_opt,
+            log_end_date=log_end_opt,
+            log_compare_start_date=log_cmp_start_opt,
+            log_compare_end_date=log_cmp_end_opt,
+            log_max_records=log_max_rec_opt,
+            log_mapping_json=log_mapping_opt,
+            log_trusted_cidrs_json=log_cidrs_opt,
         )
 

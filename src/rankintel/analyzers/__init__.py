@@ -25,6 +25,7 @@ from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibaliza
 from rankintel.analyzers.hreflang_analyzer import HreflangValidationAnalyzer
 from rankintel.analyzers.crawl_efficiency_analyzer import CrawlEfficiencyAnalyzer
 from rankintel.analyzers.asset_waste_analyzer import AssetWasteAnalyzer
+from rankintel.analyzers.server_log_analyzer import ServerLogIntelligenceAnalyzer
 
 __all__ = [
     "TrustEvaluator",
@@ -51,4 +52,5 @@ __all__ = [
     "HreflangValidationAnalyzer",
     "CrawlEfficiencyAnalyzer",
     "AssetWasteAnalyzer",
+    "ServerLogIntelligenceAnalyzer",
 ]

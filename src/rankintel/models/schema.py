@@ -3428,6 +3428,264 @@ class AssetWasteEvidence(BaseModel):
     limitations: List[str] = Field(default_factory=list)
 
 
+# ==============================================================================
+# Milestone 8 - Server Log Intelligence Models
+# ==============================================================================
+
+
+class ServerLogStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+    BLOCKED = "BLOCKED"
+    ERROR = "ERROR"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+
+
+class ServerLogFormat(str, Enum):
+    AUTO = "auto"
+    COMBINED = "combined"
+    JSONL = "jsonl"
+    CUSTOM_NGINX = "custom_nginx"
+
+
+class CrawlerIdentityState(str, Enum):
+    BOT_CLAIMED = "BOT_CLAIMED"
+    BOT_VERIFIED = "BOT_VERIFIED"
+    NON_BOT_OR_UNKNOWN = "NON_BOT_OR_UNKNOWN"
+    IDENTITY_UNVERIFIED = "IDENTITY_UNVERIFIED"
+
+
+class CrawlerClientCategory(str, Enum):
+    SEARCH_CRAWLER = "SEARCH_CRAWLER"
+    AI_CRAWLER = "AI_CRAWLER"
+    OTHER_BOT = "OTHER_BOT"
+    BROWSER_LIKE = "BROWSER_LIKE"
+    UNKNOWN_CLIENT = "UNKNOWN_CLIENT"
+
+
+class ServerLogFieldMapping(BaseModel):
+    timestamp: str = "timestamp"
+    remote_addr: str = "remote_addr"
+    method: str = "request_method"
+    url: str = "request_uri"
+    status: str = "status"
+    response_bytes: str = "body_bytes_sent"
+    user_agent: str = "http_user_agent"
+    referer: str = "http_referer"
+    duration: str = "request_time"
+    duration_unit: str = "seconds"  # seconds or ms
+    protocol: str = "server_protocol"
+    forwarded_for: str = "http_x_forwarded_for"
+    custom_pattern: Optional[str] = None
+    field_order: Optional[List[str]] = None
+    delimiter: str = " "
+
+
+class TrustedProxyConfig(BaseModel):
+    trust_x_forwarded_for: bool = False
+    trusted_proxy_cidrs: List[str] = Field(default_factory=list)
+
+
+class ServerLogThresholds(BaseModel):
+    max_file_size_bytes: int = 100 * 1024 * 1024
+    max_line_bytes: int = 65_536
+    max_records: int = 250_000
+    repeated_request_min_count: int = 3
+    repeated_404_min_count: int = 3
+    repeated_5xx_min_count: int = 2
+    repeated_redirect_min_count: int = 3
+    parameter_explosion_distinct_urls_threshold: int = 10
+    low_value_path_excess_requests_threshold: int = 20
+    spike_multiplier_threshold: float = 2.5
+    min_days_for_trend_comparison: int = 2
+
+
+class ServerLogCrawlerIdentity(BaseModel):
+    crawler_family: str = "Unknown"
+    client_category: CrawlerClientCategory = CrawlerClientCategory.UNKNOWN_CLIENT
+    verification_state: CrawlerIdentityState = CrawlerIdentityState.NON_BOT_OR_UNKNOWN
+    verification_method: Optional[str] = None
+    spoofed_ua_suspected: bool = False
+
+
+class ServerLogDatasetMetadata(BaseModel):
+    provenance: str = "OPERATOR_SUPPLIED_SERVER_LOG"
+    file_names: List[str] = Field(default_factory=list)
+    file_count: int = 0
+    format_detected: str = "auto"
+    configured_timezone: Optional[str] = None
+    timestamp_timezone_uncertain: bool = False
+    observed_start_utc: Optional[str] = None
+    observed_end_utc: Optional[str] = None
+    requested_start_date: Optional[str] = None
+    requested_end_date: Optional[str] = None
+    compare_start_date: Optional[str] = None
+    compare_end_date: Optional[str] = None
+    record_limit_applied: int = 250_000
+    truncated_by_limit: bool = False
+    max_file_size_bytes: int = 100 * 1024 * 1024
+    ephemeral_hash_salt_used: bool = True
+    trusted_cidrs_configured_for: List[str] = Field(default_factory=list)
+    trusted_proxy_enabled: bool = False
+
+
+class ServerLogRecord(BaseModel):
+    timestamp_utc: Optional[str] = None
+    original_timezone: Optional[str] = None
+    timezone_uncertain: bool = False
+    client_pseudonym_id: str = ""
+    client_network_prefix: Optional[str] = None
+    forwarded_header_ignored: bool = False
+    method: str = "GET"
+    sanitized_url: str = ""
+    normalized_url: str = ""
+    identity_url: str = ""
+    url_path: str = "/"
+    has_query_params: bool = False
+    query_param_names: List[str] = Field(default_factory=list)
+    status_code: int = 0
+    status_family: str = "other"
+    response_bytes: Optional[int] = None
+    duration_ms: Optional[float] = None
+    sanitized_referer: Optional[str] = None
+    user_agent: str = ""
+    crawler_identity: ServerLogCrawlerIdentity = Field(default_factory=ServerLogCrawlerIdentity)
+    source_file_label: str = ""
+
+
+class ServerLogParseEvidence(BaseModel):
+    total_lines_read: int = 0
+    total_parsed_records: int = 0
+    total_accepted_records: int = 0
+    total_rejected_or_malformed: int = 0
+    filtered_out_by_date_window: int = 0
+    oversized_lines_rejected: int = 0
+    malformed_timestamp_count: int = 0
+    malformed_json_count: int = 0
+    missing_timezone_count: int = 0
+    sensitive_params_redacted_count: int = 0
+    sensitive_referers_redacted_count: int = 0
+    forwarded_headers_ignored_count: int = 0
+    parse_errors_summary: Dict[str, int] = Field(default_factory=dict)
+    rejected_file_errors: List[str] = Field(default_factory=list)
+
+
+class ServerLogRequestSummary(BaseModel):
+    total_accepted_requests: int = 0
+    distinct_normalized_urls: int = 0
+    requests_by_crawler_family: Dict[str, int] = Field(default_factory=dict)
+    requests_by_verification_state: Dict[str, int] = Field(default_factory=dict)
+    requests_by_client_category: Dict[str, int] = Field(default_factory=dict)
+    requests_by_status_family: Dict[str, int] = Field(default_factory=dict)
+    requests_by_status_code: Dict[str, int] = Field(default_factory=dict)
+    requests_by_method: Dict[str, int] = Field(default_factory=dict)
+    total_response_bytes: Optional[int] = None
+    bytes_measured_requests: int = 0
+    bytes_missing_requests: int = 0
+    response_time_status: str = "UNAVAILABLE"
+    avg_response_time_ms: Optional[float] = None
+    p50_response_time_ms: Optional[float] = None
+    p95_response_time_ms: Optional[float] = None
+    duration_measured_requests: int = 0
+    redirect_requests_count: int = 0
+    error_4xx_count: int = 0
+    error_5xx_count: int = 0
+    query_parameter_requests_count: int = 0
+    repeated_url_requests_count: int = 0
+    spoofed_ua_suspected_requests: int = 0
+
+
+class ServerLogUrlSummary(BaseModel):
+    normalized_url: str
+    url_path: str = "/"
+    content_category: str = "unknown"
+    total_requests: int = 0
+    crawler_claimed_or_verified_requests: int = 0
+    verified_crawler_requests: int = 0
+    status_counts: Dict[str, int] = Field(default_factory=dict)
+    crawler_families: Dict[str, int] = Field(default_factory=dict)
+    total_response_bytes: Optional[int] = None
+    avg_response_time_ms: Optional[float] = None
+    is_query_variant: bool = False
+    in_sitemap: Optional[bool] = None
+    in_site_crawl: Optional[bool] = None
+    crawl_status_label: Optional[str] = None
+
+
+class ServerLogTemporalSummary(BaseModel):
+    requests_by_day: Dict[str, int] = Field(default_factory=dict)
+    crawler_requests_by_day: Dict[str, int] = Field(default_factory=dict)
+    errors_4xx_5xx_by_day: Dict[str, int] = Field(default_factory=dict)
+    requests_by_hour_utc: Dict[str, int] = Field(default_factory=dict)
+    spike_days: List[Dict[str, Any]] = Field(default_factory=list)
+    period_comparison: Optional[Dict[str, Any]] = None
+
+
+class ServerLogCrawlCoverageEvidence(BaseModel):
+    crawl_evidence_available: bool = False
+    sitemap_evidence_available: bool = False
+    sitemap_urls_with_observed_requests: List[str] = Field(default_factory=list)
+    sitemap_urls_not_observed_in_log_window: List[str] = Field(default_factory=list)
+    crawled_urls_with_observed_requests: List[str] = Field(default_factory=list)
+    crawled_urls_not_observed_in_log_window: List[str] = Field(default_factory=list)
+    log_only_urls_not_in_crawl: List[str] = Field(default_factory=list)
+    log_urls_not_in_sitemap: List[str] = Field(default_factory=list)
+    redirect_alias_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    non_canonical_url_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    noindex_url_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    parameterized_url_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    important_page_coverage: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class ServerLogFinding(BaseModel):
+    finding_id: str
+    code: str
+    evidence_nature: str  # FACT, OBSERVED_MEASUREMENT, ANALYSIS, UNKNOWN, UNAVAILABLE
+    severity: str  # HIGH, MEDIUM, LOW, INFO
+    confidence: str  # HIGH, MEDIUM, LOW
+    title: str
+    description: str
+    evidence_source: str = "operator_supplied_server_log"
+    observation_window: str = "UNSPECIFIED"
+    affected_urls: List[str] = Field(default_factory=list)
+    affected_url_group: Optional[str] = None
+    request_count: int = 0
+    http_response_distribution: Dict[str, int] = Field(default_factory=dict)
+    crawler_classification: str = "MIXED"
+    verification_state: str = "IDENTITY_UNVERIFIED"
+    threshold: Any = None
+    observed_value: Any = None
+    data_completeness: str = "PARTIAL"
+    limitations: List[str] = Field(default_factory=list)
+    recommended_action: str = ""
+
+
+class ServerLogIntelligenceEvidence(BaseModel):
+    status: ServerLogStatus = ServerLogStatus.NOT_CONFIGURED
+    provenance: str = "server_log_intelligence_analyzer"
+    dataset_metadata: ServerLogDatasetMetadata = Field(default_factory=ServerLogDatasetMetadata)
+    parse_evidence: ServerLogParseEvidence = Field(default_factory=ServerLogParseEvidence)
+    request_summary: ServerLogRequestSummary = Field(default_factory=ServerLogRequestSummary)
+    top_requested_urls: List[ServerLogUrlSummary] = Field(default_factory=list)
+    top_crawler_urls: List[ServerLogUrlSummary] = Field(default_factory=list)
+    error_urls: List[ServerLogUrlSummary] = Field(default_factory=list)
+    parameter_explosion_groups: List[Dict[str, Any]] = Field(default_factory=list)
+    temporal_summary: ServerLogTemporalSummary = Field(default_factory=ServerLogTemporalSummary)
+    crawl_coverage: ServerLogCrawlCoverageEvidence = Field(default_factory=ServerLogCrawlCoverageEvidence)
+    formula_definitions: Dict[str, str] = Field(default_factory=dict)
+    findings: List[ServerLogFinding] = Field(default_factory=list)
+    facts: List[str] = Field(default_factory=list)
+    observed_measurements: List[str] = Field(default_factory=list)
+    analyses: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    unknowns: List[str] = Field(default_factory=list)
+    unavailable_items: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+    expected_format_guide: Optional[str] = None
+
+
 class EngineResult(BaseModel):
     engine_name: str
     status: str = "success"  # success, error, skipped
@@ -3463,6 +3721,7 @@ class EngineResult(BaseModel):
     hreflang_validation: Optional[HreflangValidationEvidence] = None
     crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None
     asset_waste: Optional[AssetWasteEvidence] = None
+    server_log: Optional[ServerLogIntelligenceEvidence] = None
 
     raw_html: Optional[str] = None  # Post-JS rendered HTML from crawl4ai; used by TrustEvaluator and GeoEngine
 
@@ -3597,6 +3856,7 @@ class SynthesisReport(BaseModel):
     unified_hreflang: Optional[HreflangValidationEvidence] = None
     unified_crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None
     unified_asset_waste: Optional[AssetWasteEvidence] = None
+    unified_server_log: Optional[ServerLogIntelligenceEvidence] = None
 
     site_crawl: Optional[SiteCrawlResult] = None
     

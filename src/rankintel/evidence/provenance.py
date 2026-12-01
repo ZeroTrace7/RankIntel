@@ -639,4 +639,23 @@ class ProvenanceTagger:
                 confidence="high" if aw_ev.status.value == "SUCCESS" else "medium",
             ))
 
+        # 29. Server Log Intelligence (Milestone 8)
+        sl_res = engine_results.get("server_log_intelligence_analyzer")
+        if sl_res and sl_res.server_log:
+            sl_ev = sl_res.server_log
+            tags.append(EvidenceProvenanceTag(
+                finding=(
+                    f"Server Log Intelligence ({sl_ev.status.value}): "
+                    f"{sl_ev.request_summary.total_accepted_requests} accepted request(s), "
+                    f"{sl_ev.request_summary.distinct_normalized_urls} distinct URL(s)"
+                ),
+                source_file=f"Operator-supplied access log(s): {', '.join(sl_ev.dataset_metadata.file_names) or 'none'}",
+                engine="server_log_intelligence_analyzer",
+                evidence_snippet=(
+                    f"Provenance: {sl_ev.dataset_metadata.provenance}; "
+                    f"Verification: {sl_ev.request_summary.requests_by_verification_state}"
+                ),
+                confidence="high" if sl_ev.status.value == "SUCCESS" else "medium",
+            ))
+
         return tags
