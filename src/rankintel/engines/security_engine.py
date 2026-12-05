@@ -531,6 +531,7 @@ class SecurityEngine:
 
         return SecurityEvidence(
             url=url,
+            engine_source="security_engine",
             is_https=is_https,
             overall_status=overall_status,
             total_findings=total_findings,

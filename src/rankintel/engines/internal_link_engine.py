@@ -263,6 +263,7 @@ class InternalLinkEngine:
 
         return InternalLinkEvidence(
             url=url,
+            engine_source="internal_link_engine",
             status=EvidenceNature.OBSERVED,
             total_links_found=len(links),
             internal_links_count=len(internal_links),

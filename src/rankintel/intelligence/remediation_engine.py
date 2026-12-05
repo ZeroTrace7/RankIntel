@@ -8,6 +8,15 @@ from rankintel.models.schema import (
     AccessibilitySeverity
 )
 
+def _is_missing_alt_image(img: Any) -> bool:
+    """Distinguish truly missing alt text from explicit decorative empty alt=\"\"."""
+    if getattr(img, "alt", None) is None:
+        return True
+    if getattr(img, "alt_status", "") == "MISSING" and img.alt == "":
+        return "alt_status" in getattr(img, "model_fields_set", set())
+    return False
+
+
 class RemediationEngine:
     """
     Phase 12.1 - Remediation Intelligence Layer.
@@ -74,8 +83,8 @@ class RemediationEngine:
         
         # 3. Missing Image Alt Text
         image_seo = report.unified_image_seo
-        if image_seo and image_seo.images and hasattr(image_seo, 'engine_source') and image_seo.engine_source:
-            missing_alt_images = [img for img in image_seo.images if not img.alt]
+        if image_seo and image_seo.images and getattr(image_seo, "engine_source", ""):
+            missing_alt_images = [img for img in image_seo.images if _is_missing_alt_image(img)]
             if missing_alt_images:
                 img_urls = [img.src for img in missing_alt_images[:3]]
                 remediations.append(RemediationRecord(
@@ -153,7 +162,11 @@ class RemediationEngine:
         if security and security.findings:
             for f in security.findings:
                 if f.severity == SecuritySeverity.CRITICAL or f.severity == SecuritySeverity.HIGH:
-                    if f.title == "Content-Security-Policy Missing":
+                    f_code = getattr(f, "code", "")
+                    if f_code == "SEC_CSP_MISSING" or f.title in (
+                        "Missing Content-Security-Policy (CSP) Header",
+                        "Content-Security-Policy Missing",
+                    ):
                         remediations.append(RemediationRecord(
                             remediation_id=f"REM-SEC-CSP-{uuid4().hex[:8]}",
                             finding_id="FINDING-SEC-CSP-MISSING",
@@ -168,7 +181,10 @@ class RemediationEngine:
                             classification=RemediationClassification.HUMAN_REVIEW,
                             implementation_notes="Requires testing to avoid breaking inline scripts."
                         ))
-                    elif f.title == "Strict-Transport-Security Missing":
+                    elif f_code == "SEC_HSTS_MISSING" or f.title in (
+                        "Missing Strict-Transport-Security (HSTS) Header",
+                        "Strict-Transport-Security Missing",
+                    ):
                         remediations.append(RemediationRecord(
                             remediation_id=f"REM-SEC-HSTS-{uuid4().hex[:8]}",
                             finding_id="FINDING-SEC-HSTS-MISSING",

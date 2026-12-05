@@ -253,6 +253,18 @@ class IntelligenceSynthesizer:
         perf_available = unified_performance.source != "unavailable"
 
         # Holistic Triangulated Score — formula depends on which engines ran:
+        score_availability_states: Dict[str, str] = {
+            "overall_health_score": "AVAILABLE",
+            "technical_health_score": "AVAILABLE",
+            "geo_readiness_score": "AVAILABLE" if (geo_res and geo_res.status == "success") else "FALLBACK_BASELINE",
+            "trust_score": "AVAILABLE",
+            "performance_score": "AVAILABLE" if perf_available else "UNAVAILABLE",
+            "keyword_score": "AVAILABLE" if (cloud_intelligence.available and keyword_score > 0) else "UNAVAILABLE_DISABLED",
+            "security_score": "NOT_APPLICABLE_STATUS_ONLY",
+            "image_seo_score": "NOT_APPLICABLE_STATUS_ONLY",
+            "accessibility_score": "NOT_APPLICABLE_STATUS_ONLY",
+            "site_health_score": "UNAVAILABLE_NOT_COMPUTED",
+        }
         if cloud_intelligence.available and keyword_score > 0:
             # 5-Engine Formula: Tech 30% | GEO 25% | Trust 20% | Perf 15% | Keyword 10%
             formula_mode = "5_engine"
@@ -531,20 +543,7 @@ class IntelligenceSynthesizer:
                 crawl_efficiency=unified_crawl_efficiency,
                 on_page=unified_on_page,
             )
-            provenance.append(EvidenceProvenanceTag(
-                finding=(
-                    f"Server Log Intelligence ({unified_server_log.status.value}): "
-                    f"{unified_server_log.request_summary.total_accepted_requests} accepted request(s), "
-                    f"{unified_server_log.request_summary.distinct_normalized_urls} distinct URL(s)"
-                ),
-                source_file=f"Operator-supplied access log(s): {', '.join(unified_server_log.dataset_metadata.file_names) or 'none'}",
-                engine="server_log_intelligence_analyzer",
-                evidence_snippet=(
-                    f"Provenance: {unified_server_log.dataset_metadata.provenance}; "
-                    f"Window: {unified_server_log.dataset_metadata.observed_start_utc or 'N/A'}..{unified_server_log.dataset_metadata.observed_end_utc or 'N/A'}"
-                ),
-                confidence="high" if unified_server_log.status == ServerLogStatus.SUCCESS else "medium",
-            ))
+            provenance.append(self._build_server_log_provenance_tag(unified_server_log))
         else:
             unified_server_log = ServerLogIntelligenceAnalyzer.build_not_configured(target_url=url)
 
@@ -596,6 +595,7 @@ class IntelligenceSynthesizer:
             performance_score=perf_score,
             keyword_score=keyword_score,
             score_formula_mode=formula_mode,
+            score_availability_states=score_availability_states,
             engines_executed=[k for k, v in engine_results.items() if v.status == "success"],
             conflicts_detected=conflicts,
             prioritized_actions=actions,
@@ -1066,16 +1066,7 @@ class IntelligenceSynthesizer:
                     ))
 
         # Server Log Intelligence findings (HIGH / MEDIUM only, advisory; unverified identity stays INFO)
-        if server_log and server_log.status != ServerLogStatus.NOT_CONFIGURED and server_log.findings:
-            for sf in server_log.findings[:8]:
-                if sf.severity in ("HIGH", "MEDIUM"):
-                    actions.append(PrioritizedAction(
-                        level=sf.severity,
-                        title=sf.title,
-                        finding=sf.description,
-                        rationale=sf.recommended_action or f"Server log intelligence finding ({sf.code}; confidence: {sf.confidence}).",
-                        engine_confidence=f"{sf.confidence} (OPERATOR_SUPPLIED_SERVER_LOG + RankIntel crawl/sitemap correlation)"
-                    ))
+        actions.extend(self._build_server_log_actions(server_log))
 
         # Trust role-separation advisory (B2B consultancy vs accredited lab/cert body)
         if trust and getattr(trust, "b2b_trust_signals", None) and trust.b2b_trust_signals.role_conflation_risk:
@@ -1088,3 +1079,93 @@ class IntelligenceSynthesizer:
             ))
 
         return actions
+
+    @staticmethod
+    def _build_server_log_provenance_tag(
+        server_log: ServerLogIntelligenceEvidence,
+    ) -> EvidenceProvenanceTag:
+        return EvidenceProvenanceTag(
+            finding=(
+                f"Server Log Intelligence ({server_log.status.value}): "
+                f"{server_log.request_summary.total_accepted_requests} accepted request(s), "
+                f"{server_log.request_summary.distinct_normalized_urls} distinct URL(s)"
+            ),
+            source_file=f"Operator-supplied access log(s): {', '.join(server_log.dataset_metadata.file_names) or 'none'}",
+            engine="server_log_intelligence_analyzer",
+            evidence_snippet=(
+                f"Provenance: {server_log.dataset_metadata.provenance}; "
+                f"Window: {server_log.dataset_metadata.observed_start_utc or 'N/A'}..{server_log.dataset_metadata.observed_end_utc or 'N/A'}"
+            ),
+            confidence="high" if server_log.status == ServerLogStatus.SUCCESS else "medium",
+        )
+
+    @staticmethod
+    def _build_server_log_actions(
+        server_log: Optional[ServerLogIntelligenceEvidence],
+    ) -> List[PrioritizedAction]:
+        actions: List[PrioritizedAction] = []
+        if server_log and server_log.status != ServerLogStatus.NOT_CONFIGURED and server_log.findings:
+            for sf in server_log.findings[:8]:
+                if sf.severity in ("HIGH", "MEDIUM"):
+                    actions.append(PrioritizedAction(
+                        level=sf.severity,
+                        title=sf.title,
+                        finding=sf.description,
+                        rationale=sf.recommended_action or f"Server log intelligence finding ({sf.code}; confidence: {sf.confidence}).",
+                        engine_confidence=f"{sf.confidence} (OPERATOR_SUPPLIED_SERVER_LOG + RankIntel crawl/sitemap correlation)"
+                    ))
+        return actions
+
+    def attach_server_log_intelligence(
+        self,
+        report: SynthesisReport,
+        *,
+        server_log_paths: Optional[List[str]] = None,
+        server_log_format: str = "auto",
+        server_log_field_mapping: Optional[ServerLogFieldMapping] = None,
+        server_log_timezone: Optional[str] = None,
+        server_log_start_date: Optional[str] = None,
+        server_log_end_date: Optional[str] = None,
+        server_log_compare_start_date: Optional[str] = None,
+        server_log_compare_end_date: Optional[str] = None,
+        server_log_trusted_cidrs: Optional[Dict[str, List[str]]] = None,
+        server_log_trusted_proxy: Optional[TrustedProxyConfig] = None,
+        server_log_thresholds: Optional[ServerLogThresholds] = None,
+        site_crawl: Optional[SiteCrawlResult] = None,
+        crawl_efficiency: Optional[CrawlEfficiencyEvidence] = None,
+        on_page: Optional[OnPageEvidence] = None,
+    ) -> ServerLogIntelligenceEvidence:
+        """
+        Single authoritative post-crawl M8 attachment method: parses operator-supplied logs once,
+        correlates against site_crawl/crawl_efficiency, and refreshes report provenance & actions.
+        """
+        sl_ev = ServerLogIntelligenceAnalyzer.analyze_logs(
+            log_paths=server_log_paths,
+            target_url=report.url,
+            log_format=server_log_format,
+            field_mapping=server_log_field_mapping,
+            configured_timezone=server_log_timezone,
+            start_date=server_log_start_date,
+            end_date=server_log_end_date,
+            compare_start_date=server_log_compare_start_date,
+            compare_end_date=server_log_compare_end_date,
+            trusted_crawler_cidrs=server_log_trusted_cidrs,
+            trusted_proxy_config=server_log_trusted_proxy,
+            thresholds=server_log_thresholds,
+            site_crawl=site_crawl or report.site_crawl,
+            crawl_efficiency=crawl_efficiency or report.unified_crawl_efficiency,
+            on_page=on_page or report.unified_on_page,
+        )
+        report.unified_server_log = sl_ev
+        report.provenance = [
+            p for p in report.provenance if p.engine != "server_log_intelligence_analyzer"
+        ]
+        if sl_ev.status != ServerLogStatus.NOT_CONFIGURED:
+            report.provenance.append(self._build_server_log_provenance_tag(sl_ev))
+        report.prioritized_actions = [
+            a
+            for a in report.prioritized_actions
+            if "OPERATOR_SUPPLIED_SERVER_LOG" not in (a.engine_confidence or "")
+        ]
+        report.prioritized_actions.extend(self._build_server_log_actions(sl_ev))
+        return sl_ev

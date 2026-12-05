@@ -27,7 +27,7 @@ class ImageEngine:
         """
         soup = BeautifulSoup(raw_html, "lxml")
         
-        evidence = ImageSEOEvidence()
+        evidence = ImageSEOEvidence(engine_source="image_engine")
         evidence.images = cls._evaluate_images(soup, url, evidence)
         evidence.head_audit = cls._evaluate_head(soup, url)
         

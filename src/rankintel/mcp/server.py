@@ -54,6 +54,7 @@ def rankintel_audit(
     Optionally crawls internal site pages for site-wide issues.
     Optionally enables controlled external AI visibility observations via external_ai=True.
     Optionally validates cross-host canonical variants, explicit staging mirrors, and offline GSC property scope.
+    Server-log ingestion remains intentionally CLI-only (--server-log) to prevent MCP arbitrary filesystem exposure.
     """
     if not url.startswith("http"):
         url = "https://" + url
@@ -125,6 +126,7 @@ def rankintel_audit(
         "trust_score": report.trust_score,
         "trust_grade": report.unified_trust.grade,
         "performance_score": report.performance_score,
+        "score_availability_states": dict(getattr(report, "score_availability_states", {})),
         "performance_source": report.unified_performance.source,
         "performance_provenance": report.unified_performance.provenance,
         "psi_status": report.unified_performance.psi_status,
@@ -295,6 +297,12 @@ def rankintel_audit(
         "asset_waste_intelligence": report.unified_asset_waste.model_dump() if getattr(report, "unified_asset_waste", None) else None,
         "server_log_summary": {
             "status": report.unified_server_log.status.value,
+            "execution_scope": "cli_only",
+            "note": (
+                "Server-log ingestion is CLI-only (--server-log) to prevent MCP arbitrary filesystem exposure."
+                if report.unified_server_log.status.value == "NOT_CONFIGURED"
+                else None
+            ),
             "provenance": report.unified_server_log.dataset_metadata.provenance,
             "file_count": report.unified_server_log.dataset_metadata.file_count,
             "total_accepted_requests": report.unified_server_log.request_summary.total_accepted_requests,

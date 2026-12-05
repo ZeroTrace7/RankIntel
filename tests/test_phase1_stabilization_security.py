@@ -102,6 +102,16 @@ def test_ssrf_blocks_dns_rebinding_to_private_ip():
             dns_resolver=lambda h, p: ["127.0.0.1"],
         )
     with pytest.raises(SSRFBlockedError):
+        validate_url_for_fetch(
+            "https://rebind-nat64.example/",
+            dns_resolver=lambda h, p: ["64:ff9b::127.0.0.1"],
+        )
+    scheme, host, _ = validate_url_for_fetch(
+        "https://public-nat64.example/",
+        dns_resolver=lambda h, p: ["64:ff9b::c689:96e7"],
+    )
+    assert (scheme, host) == ("https", "public-nat64.example")
+    with pytest.raises(SSRFBlockedError):
         validate_safe_host(
             "rebind-attacker.example",
             port=443,

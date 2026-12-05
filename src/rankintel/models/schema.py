@@ -372,6 +372,7 @@ class CookieSecurityDetails(BaseModel):
 
 class SecurityEvidence(BaseModel):
     url: str = ""
+    engine_source: str = ""
     is_https: bool = True
     overall_status: SecurityStatus = SecurityStatus.UNKNOWN
     total_findings: int = 0
@@ -431,6 +432,7 @@ class HtmlHeadEvidence(BaseModel):
     insecure_resource_urls: List[str] = Field(default_factory=list)
 
 class ImageSEOEvidence(BaseModel):
+    engine_source: str = ""
     total_images: int = 0
     images_with_alt: int = 0
     missing_alt_count: int = 0
@@ -1117,6 +1119,7 @@ class SiteAnchorIntelligence(BaseModel):
 class InternalLinkEvidence(BaseModel):
     """Single-page internal link evidence."""
     url: str = ""
+    engine_source: str = ""
     status: EvidenceNature = EvidenceNature.OBSERVED
     total_links_found: int = 0
     internal_links_count: int = 0
@@ -3811,12 +3814,25 @@ class SynthesisReport(BaseModel):
     ci_policy_result: Optional[CIPolicyResult] = None
     trust_score: int = 0
     performance_score: int = 0
-    security_score: int = 0
-    image_seo_score: int = 0
-    accessibility_score: int = 0
+    security_score: int = Field(
+        default=0,
+        description="Deprecated legacy placeholder fixed at 0 per Phase 7 non-numeric security policy; inspect unified_security.overall_status and score_availability_states.",
+    )
+    image_seo_score: int = Field(
+        default=0,
+        description="Deprecated legacy placeholder fixed at 0 per Phase 7 non-numeric image policy; inspect unified_image_seo and score_availability_states.",
+    )
+    accessibility_score: int = Field(
+        default=0,
+        description="Deprecated legacy placeholder fixed at 0 per Phase 7 non-numeric accessibility policy; inspect unified_accessibility.wcag_aa_status and score_availability_states.",
+    )
     keyword_score: int = 0
-    site_health_score: int = 0
+    site_health_score: int = Field(
+        default=0,
+        description="Deprecated uncomputed legacy placeholder fixed at 0; overall score is reported in overall_health_score and availability in score_availability_states.",
+    )
     score_formula_mode: str = "4_engine"  # "3_engine", "4_engine", "5_engine"
+    score_availability_states: Dict[str, str] = Field(default_factory=dict)
     engines_executed: List[str] = Field(default_factory=list)
     conflicts_detected: List[ConflictFinding] = Field(default_factory=list)
     prioritized_actions: List[PrioritizedAction] = Field(default_factory=list)

@@ -24,6 +24,7 @@ _BLOCKED_HOSTNAMES = {
 }
 
 _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
+_NAT64_WELL_KNOWN_NET = ipaddress.IPv6Network("64:ff9b::/96")
 
 
 class SSRFBlockedError(Exception):
@@ -51,6 +52,11 @@ def is_forbidden_ip(ip_str: str) -> bool:
             or obj.is_reserved
             or obj.is_unspecified
         )
+
+    # Unwrap RFC 6052 NAT64 prefix (64:ff9b::/96) and enforce SSRF rules on the embedded IPv4 address
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj in _NAT64_WELL_KNOWN_NET:
+        embedded_v4 = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
+        return _check_obj(embedded_v4)
 
     if _check_obj(ip_obj):
         return True

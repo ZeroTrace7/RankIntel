@@ -132,7 +132,7 @@ def run_audit(
             engine_results,
             external_intelligence=external_intelligence,
             **synth_kwargs,
-            **sl_kwargs,
+            **({} if deep_crawl else sl_kwargs),
         )
 
     # Optional: Deep Multi-Page Crawling
@@ -159,23 +159,19 @@ def run_audit(
                 )
                 report.unified_asset_waste = site_crawl.asset_waste_intelligence
                 if server_logs:
-                    from rankintel.analyzers.server_log_analyzer import ServerLogIntelligenceAnalyzer
-                    report.unified_server_log = ServerLogIntelligenceAnalyzer.analyze_logs(
-                        log_paths=list(server_logs),
-                        target_url=url,
-                        log_format=log_format,
-                        field_mapping=sl_kwargs.get("server_log_field_mapping"),
-                        configured_timezone=log_timezone,
-                        start_date=log_start_date,
-                        end_date=log_end_date,
-                        compare_start_date=log_compare_start_date,
-                        compare_end_date=log_compare_end_date,
-                        trusted_crawler_cidrs=sl_kwargs.get("server_log_trusted_cidrs"),
-                        thresholds=sl_kwargs.get("server_log_thresholds"),
+                    synthesizer.attach_server_log_intelligence(
+                        report,
+                        **sl_kwargs,
                         site_crawl=site_crawl,
                         crawl_efficiency=report.unified_crawl_efficiency,
                         on_page=report.unified_on_page,
                     )
+            elif server_logs:
+                synthesizer.attach_server_log_intelligence(
+                    report,
+                    **sl_kwargs,
+                    on_page=report.unified_on_page,
+                )
             if site_crawl and getattr(report, "gsc_cannibalization_intelligence", None):
                 from rankintel.analyzers.gsc_cannibalization_analyzer import GscQueryCannibalizationAnalyzer
                 GscQueryCannibalizationAnalyzer.enrich_report_with_site_crawl(report, site_crawl)
